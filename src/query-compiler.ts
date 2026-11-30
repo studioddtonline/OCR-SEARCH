@@ -1,24 +1,41 @@
 import type { QueryNode } from "./query.js";
 
-function codePointCountExceeds(value: string, maximum: number): boolean {
-  let count = 0;
-  for (const _character of value) {
-    if (++count > maximum) return true;
-  }
-  return false;
-}
-
 export interface CompiledQuery {
   sql: string;
   params: Array<string | number>;
 }
 
-export function compileQuery(node: QueryNode): CompiledQuery {
+function quoteFts5Token(token: string): string {
+  return `"${token.replaceAll('"', '""')}"`;
+}
+
+/**
+ * Compile one AST against the live OCR database. When Japanese tokenization is
+ * available, each term is the union of the ordinary OCR predicate and the
+ * corresponding rowids in the attached Japanese FTS5 index.
+ */
+export function compileQuery(
+  node: QueryNode,
+  japaneseMatches: ReadonlyMap<string, readonly string[]> = new Map(),
+): CompiledQuery {
   switch (node.type) {
-    case "term": return compileTerm(node.value);
+    case "term": {
+      const standard = compileTerm(node.value);
+      const tokens = japaneseMatches.get(node.value) ?? [];
+      if (tokens.length === 0) return standard;
+      const match = tokens.map(quoteFts5Token).join(" OR ");
+      return {
+        sql: `((${standard.sql}) OR si.id IN (
+          SELECT rowid
+          FROM ocr_search_japanese.japanese_fts
+          WHERE japanese_fts MATCH ?
+        ))`,
+        params: [...standard.params, match],
+      };
+    }
     case "and":
     case "or": {
-      const children = node.nodes.map(compileQuery);
+      const children = node.nodes.map(child => compileQuery(child, japaneseMatches));
       const operator = node.type === "and" ? "AND" : "OR";
       return {
         sql: `(${children.map(child => `(${child.sql})`).join(` ${operator} `)})`,
@@ -26,14 +43,14 @@ export function compileQuery(node: QueryNode): CompiledQuery {
       };
     }
     case "not": {
-      const child = compileQuery(node.node);
+      const child = compileQuery(node.node, japaneseMatches);
       return { sql: `(NOT (${child.sql}))`, params: child.params };
     }
   }
 }
 
 function compileTerm(value: string): CompiledQuery {
-  if (!codePointCountExceeds(value, 2)) {
+  if ([...value].length <= 2) {
     return { sql: "instr(COALESCE(si.ocr_text, ''), ?) > 0", params: [value] };
   }
   return {

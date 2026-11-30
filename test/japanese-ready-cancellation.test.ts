@@ -45,7 +45,6 @@ function setup(extra: Record<string, unknown> = {}) {
     indexPath,
     extensionPath,
     busyTimeoutMs: 500,
-    maxLimit: 10,
     workerFactory: () => {
       const worker = new FakeWorker();
       workers.push(worker);
@@ -212,7 +211,6 @@ test("a synchronous transient Worker factory failure uses bounded recovery", asy
     indexPath,
     extensionPath,
     busyTimeoutMs: 500,
-    maxLimit: 10,
     restartBaseDelayMs: 2,
     maxRestartAttempts: 2,
     workerFactory: () => {

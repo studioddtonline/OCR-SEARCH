@@ -18,7 +18,7 @@ function searchableTokens(value: unknown): string[] {
     .filter((token) => token.length > 0 && SEARCHABLE_TOKEN.test(token));
 }
 
-test("sqlite-vaporetto index opens in a worker and searches a pretokenized contentless FTS5 index", { skip: !existsSync(extensionPath) }, async () => {
+test("sqlite-vaporetto index opens in a worker and tokenizes Japanese queries", { skip: !existsSync(extensionPath) }, async () => {
   const dir = createTempDir("japanese-search-test-");
   const indexPath = join(dir, "index.sqlite");
   const builder = new DatabaseSync(indexPath, { allowExtension: true });
@@ -52,33 +52,11 @@ test("sqlite-vaporetto index opens in a worker and searches a pretokenized conte
       indexPath,
       extensionPath,
       busyTimeoutMs: 500,
-      maxLimit: 10,
     });
     try {
-      const result = await repo.search({ query: "東京特許許可局", mode: "any", limit: 10, offset: 0 }) as {
-        returned: number;
-        queryTokens: string[];
-        results: Array<{ id: number; label: string; reviewed: number | null; snippet: string }>;
-        index: { indexedRecords: number; tokenizer: string };
-      };
-      assert.equal(result.returned, 1);
-      assert.equal(result.results[0]?.id, 7);
-      assert.equal(result.results[0]?.label, "テスト書籍");
-      assert.equal(result.results[0]?.reviewed, 1);
-      assert.match(result.results[0]?.snippet ?? "", /〔東京〕/);
-      assert.equal(result.index.indexedRecords, 1);
-      assert.equal(result.index.tokenizer, "vaporetto-pretokenized-unicode61");
-      assert.ok(result.queryTokens.includes("東京"));
-
-      const allModeResult = await repo.search({ query: "東京特許許可局", mode: "all", limit: 10, offset: 0 }) as {
-        returned: number;
-      };
-      assert.equal(allModeResult.returned, 1, "all mode must require all Vaporetto query tokens");
-
-      const reviewedOnly = await repo.search({ query: "東京特許許可局", mode: "any", reviewed: true, limit: 10, offset: 0 }) as { returned: number };
-      const unreviewedOnly = await repo.search({ query: "東京特許許可局", mode: "any", reviewed: false, limit: 10, offset: 0 }) as { returned: number };
-      assert.equal(reviewedOnly.returned, 1);
-      assert.equal(unreviewedOnly.returned, 0);
+      const tokens = await repo.tokenize("東京特許許可局");
+      assert.ok(tokens.length > 0);
+      assert.ok(tokens.includes("東京"));
     } finally {
       repo.close();
     }
@@ -163,7 +141,6 @@ function fakeRepositoryOptions(
     indexPath,
     extensionPath: fakeExtensionPath,
     busyTimeoutMs: 500,
-    maxLimit: 10,
     workerFactory: () => {
       const worker = new FakeJapaneseWorker(workers.length > 0 || firstWorkerAutoStart !== false, autoReady, failTermination);
       workers.push(worker);
@@ -611,10 +588,10 @@ test("Worker termination failures are logged rather than silently discarded", as
   }
 });
 
-test("Japanese BM25 ranking uses term frequency and source ID as a stable tie-break", {
+test("Japanese Worker tokenizes queries without performing independent result ranking", {
   skip: !existsSync(extensionPath),
 }, async () => {
-  const dir = createTempDir("japanese-search-bm25-order-");
+  const dir = createTempDir("japanese-search-tokenize-");
   const indexPath = join(dir, "index.sqlite");
   let repo: JapaneseSearchRepository | undefined;
   try {
@@ -631,41 +608,19 @@ test("Japanese BM25 ranking uses term frequency and source ID as a stable tie-br
           source_record_count INTEGER NOT NULL,
           source_max_id INTEGER NOT NULL
         );
-        INSERT INTO japanese_search_meta VALUES (1, 2, 'vaporetto-pretokenized-unicode61', '2026-01-01T00:00:00.000Z', 3, 20);
+        INSERT INTO japanese_search_meta VALUES (1, 2, 'vaporetto-pretokenized-unicode61', '2026-01-01T00:00:00.000Z', 1, 20);
         CREATE TABLE japanese_documents (
           source_id INTEGER PRIMARY KEY, file_path TEXT, file_name TEXT, reviewed INTEGER, ocr_text TEXT NOT NULL
         );
         CREATE VIRTUAL TABLE japanese_fts USING fts5(search_text, content='', tokenize='unicode61');
       `);
-      const documents = [
-        { id: 20, text: "東京 大阪 京都" },
-        { id: 9, text: "東京 東京 京都" },
-        { id: 5, text: "東京 東京 京都" },
-      ];
-      const insertDocument = builder.prepare("INSERT INTO japanese_documents VALUES (?, ?, ?, ?, ?)");
-      const tokenize = builder.prepare("SELECT vaporetto_split(?, ' ') AS tokens");
-      const insertFts = builder.prepare("INSERT INTO japanese_fts(rowid, search_text) VALUES (?, ?)");
-      for (const document of documents) {
-        insertDocument.run(document.id, "BM25", `${document.id}.webp`, 1, document.text);
-        const tokens = searchableTokens(tokenize.get(document.text)?.tokens);
-        insertFts.run(document.id, tokens.join(" "));
-      }
     } finally {
       builder.close();
     }
 
-    repo = JapaneseSearchRepository.open({
-      indexPath,
-      extensionPath,
-      busyTimeoutMs: 500,
-      maxLimit: 20,
-    });
-    const result = await repo.search({ query: "東京", mode: "any", limit: 10, offset: 0 }) as {
-      results: Array<{ id: number; score: number }>;
-    };
-    assert.deepEqual(result.results.map((row) => row.id), [5, 9, 20]);
-    assert.equal(result.results[0]?.score, result.results[1]?.score);
-    assert.ok((result.results[0]?.score ?? 0) < (result.results[2]?.score ?? 0));
+    repo = JapaneseSearchRepository.open({ indexPath, extensionPath, busyTimeoutMs: 500 });
+    const tokens = await repo.tokenize("東京");
+    assert.ok(tokens.includes("東京"));
   } finally {
     repo?.close();
     removeTempDir(dir);

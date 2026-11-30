@@ -1,3 +1,18 @@
+# Current architecture (v0.5.0)
+
+The unified AST search API supersedes the separate standard/Japanese query APIs described in older design notes below.
+
+- Public entry point: `OcrSearch.search({ query: QueryNode, ... })`.
+- Each AST `term` compiles to the standard OCR predicate OR a Japanese FTS5 rowid predicate when the optional Japanese index is available.
+- AND / OR / NOT are compiled once from the same AST and evaluated by SQLite against the complete eligible source corpus.
+- The Japanese Worker only performs Vaporetto tokenization. The Japanese FTS5 database is attached read-only to the source DB connection; query evaluation, filters, pagination, and result hydration all use that connection.
+- Japanese search is optional. If it is not configured or cannot initialize, standard search remains available.
+- Unified results use live source fields and deterministic `id ASC` ordering; Japanese BM25 scores are not mixed with standard results.
+
+The sections below contain the historical design context and test rationale. Where they describe `searchJapanese()`, the `search-japanese` CLI command, separate result schemas, candidate-ID hydration, or BM25 ranking, those details are superseded by the v0.5.0 architecture above.
+
+---
+
 # OCR-SEARCH 設計書
 
 - 文書種別: 実装前アーキテクチャ・仕様確定案

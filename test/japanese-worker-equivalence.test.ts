@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 
-test("Japanese Worker implementation matches the pinned source except for its package-local reviewed import", () => {
-  const baselinePath = resolve(import.meta.dirname, "baseline/japanese-worker.mjs");
-  const extractedPath = resolve(import.meta.dirname, "../src/japanese/worker.mjs");
-  const baseline = readFileSync(baselinePath, "utf8");
-  const extracted = readFileSync(extractedPath, "utf8").replace('"../reviewed.mjs"', '"../ocr/reviewed.mjs"');
-  assert.equal(extracted, baseline);
+test("Japanese Worker is limited to Vaporetto tokenization for unified AST search", () => {
+  const workerPath = resolve(import.meta.dirname, "../src/japanese/worker.mjs");
+  const source = readFileSync(workerPath, "utf8");
+  assert.match(source, /vaporetto_split\(\?, ' '\)/);
+  assert.match(source, /message\.tokenizeOnly !== true/);
+  assert.match(source, /queryTokens/);
+  assert.doesNotMatch(source, /bm25\s*\(/i);
+  assert.doesNotMatch(source, /ORDER BY score/i);
 });

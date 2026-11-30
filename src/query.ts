@@ -115,3 +115,14 @@ export function extractPositiveTerms(node: QueryNode, negated = false): string[]
     case "not": return extractPositiveTerms(node.node, !negated);
   }
 }
+
+
+/** All terms in the expression, including terms under NOT, in AST traversal order. */
+export function extractAllTerms(node: QueryNode): string[] {
+  switch (node.type) {
+    case "term": return [node.value];
+    case "and":
+    case "or": return node.nodes.flatMap(extractAllTerms);
+    case "not": return extractAllTerms(node.node);
+  }
+}
