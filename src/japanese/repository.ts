@@ -8,7 +8,6 @@ export interface JapaneseSearchOptions {
   indexPath: string;
   extensionPath: string;
   busyTimeoutMs: number;
-  maxLimit: number;
   /** Maximum active + queued requests. Defaults to 4; valid range is 1–64. */
   maxPendingRequests?: number;
   log?: (...args: unknown[]) => void;
@@ -41,6 +40,8 @@ export interface JapaneseSearchRequest {
   reviewed?: boolean;
   limit: number;
   offset: number;
+  /** Return Vaporetto tokens without running the snapshot search. */
+  tokenizeOnly?: boolean;
 }
 
 interface WorkerMetadata {
@@ -150,7 +151,6 @@ export class JapaneseSearchRepository {
       // Missing packaged runtime assets are deterministic and must fail construction, not retry.
       const runtimeAssets = options.runtimeAssetPaths ?? [
         new URL("./worker.mjs", import.meta.url),
-        new URL("../reviewed.mjs", import.meta.url),
       ];
       for (const asset of runtimeAssets) accessSync(asset, constants.R_OK);
     } catch (cause) {
@@ -234,6 +234,21 @@ export class JapaneseSearchRepository {
       waiter.reject(error);
     }
     this.readyWaiters.clear();
+  }
+
+  async tokenize(query: string, signal?: AbortSignal): Promise<string[]> {
+    const result = await this.search({
+      query,
+      mode: "any",
+      limit: 1,
+      offset: 0,
+      tokenizeOnly: true,
+    }, signal) as { queryTokens: string[] };
+    if (!result || !Array.isArray(result.queryTokens) ||
+        result.queryTokens.some(token => typeof token !== "string")) {
+      throw new SearchWorkerError("Japanese tokenizer returned an invalid response.");
+    }
+    return result.queryTokens;
   }
 
   search(request: JapaneseSearchRequest, signal?: AbortSignal): Promise<unknown> {

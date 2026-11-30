@@ -134,7 +134,11 @@ export class StandardSearchRepository {
     this.config = validateOptions(options);
   }
 
-  async search(request: StandardSearchRequest, signal?: AbortSignal): Promise<StandardSearchResult> {
+  async search(
+      request: StandardSearchRequest,
+          signal?: AbortSignal,
+              japaneseMatches: ReadonlyMap<string, readonly string[]> = new Map(),
+                ): Promise<StandardSearchResult> {
     if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
     if (signal?.aborted) throw new SearchCancelledError();
     const { limit, offset } = validateRequest(request, this.config);
@@ -144,7 +148,7 @@ export class StandardSearchRepository {
       if (cause instanceof SearchQueryValidationError) throw cause;
       throw new SearchQueryValidationError("Search query is invalid.", { cause });
     }
-    const compiled = compileQuery(ast);
+    const compiled = compileQuery(ast, japaneseMatches);
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
     const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
@@ -178,6 +182,9 @@ export class StandardSearchRepository {
         nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
       };
     } catch (cause) {
+      // If the optional attached Japanese index becomes unavailable after
+      // tokenization, retry the same AST against the standard index alone.
+      if (japaneseMatches.size > 0) return this.search(request, signal, new Map());
       throw new SearchQueryError("Search could not be completed.", { cause });
     }
   }

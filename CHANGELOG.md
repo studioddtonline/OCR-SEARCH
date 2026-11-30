@@ -2,7 +2,28 @@
 
 Notable changes to OCR-SEARCH are recorded here. Versions are released from the matching `v<version>` Git tag.
 
-<!-- Before creating the v0.4.0 tag, change the heading below to the exact form: ## 0.4.0 -->
+<!-- Before creating the v0.5.0 tag, change the heading below to the exact form: ## 0.5.0 -->
+
+## 0.5.0
+
+### Breaking changes
+
+- Replaced the separate `search()` and `searchJapanese()` entry points with one `search({ query: QueryNode, ... })` API. A term is matched against the standard OCR index and, when configured and available, the Japanese FTS index.
+- Removed Japanese-only result fields (`score`, `queryTokens`, index metadata, and offset pagination) from the public search result. Unified results use the standard deterministic ID ordering and keyset/offset pagination contract.
+- Replaced `StandardSearchOptions` / `StandardSearchRequest` / `StandardSearchResult` root type names with `SearchOptions` / `SearchRequest` / `SearchResult`.
+- Removed the `search-japanese` CLI command. The single `search` command accepts optional `--index` and `--extension` arguments.
+
+### Added
+
+- AST Boolean operators (`and`, `or`, `not`) are evaluated in one SQL expression across standard and Japanese term matches. Japanese terms inside NOT nodes participate in the same full-corpus Boolean evaluation.
+- The Japanese Worker now performs Vaporetto tokenization only. The source database attaches the optional Japanese FTS index read-only and evaluates all terms and Boolean operators in SQLite.
+- Missing or unavailable optional Japanese index/Worker components fall back to standard search without preventing the standard search API from starting or returning results.
+- Release workflow now uses Node.js 24.x, matching the package engine and CI support matrix.
+
+### Changed
+
+- Japanese index matches are combined per AST term with standard OCR matches. AST-level AND/OR/NOT defines the Boolean semantics; token alternatives within a Japanese term use OR.
+- Search snippets, filters, and result ordering come from the live source database. Japanese BM25 ranking is no longer exposed or mixed with standard search ordering.
 
 ## 0.4.0
 

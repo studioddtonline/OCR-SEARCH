@@ -12,7 +12,6 @@ const CLI_OPTIONS = {
   limit: { type: "string" },
   offset: { type: "string" },
   "after-id": { type: "string" },
-  mode: { type: "string" },
   index: { type: "string" },
   extension: { type: "string" },
   "busy-timeout-ms": { type: "string" },
@@ -26,9 +25,7 @@ function readArguments(argv: string[]) {
     strict: true,
   });
   const [command, ...extraPositionals] = parsed.positionals;
-  if (extraPositionals.length > 0) {
-    throw new Error(`Unexpected argument: ${extraPositionals[0]}`);
-  }
+  if (extraPositionals.length > 0) throw new Error(`Unexpected argument: ${extraPositionals[0]}`);
   return { command, options: parsed.values };
 }
 
@@ -62,10 +59,13 @@ function parseQuery(value: string): unknown {
 }
 function usage(): string {
   return `OCR-SEARCH CLI
-  ocr-search search --database=/absolute/path/ocr.sqlite --query="term" [--label=LABEL] [--reviewed=true|false] [--limit=20] [--offset=0] [--after-id=ID]
-  ocr-search search-japanese --database=/absolute/path/ocr.sqlite --index=/absolute/path/japanese.sqlite --extension=/absolute/path/libsqlite_vaporetto.so --query="日本語" [--mode=any|all] [--label=LABEL] [--reviewed=true|false] [--limit=20] [--offset=0]
+  ocr-search search --database=/absolute/path/ocr.sqlite --query="term"
+    [--index=/absolute/path/japanese.sqlite --extension=/absolute/path/libsqlite_vaporetto.so]
+    [--label=LABEL] [--reviewed=true|false] [--limit=20] [--offset=0] [--after-id=ID]
 
-Japanese search is opt-in and starts a Vaporetto Worker; initialization may take several seconds.
+Search queries accept a term or a structured JSON AST with term, and, or, and not nodes.
+Japanese search is optional. When --index and --extension are supplied, each AST term
+also matches the Japanese FTS index; when unavailable, standard search continues.
 `;
 }
 async function main() {
@@ -79,49 +79,37 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  if (command !== "search" && command !== "search-japanese") {
-    throw new Error(`Unknown command: ${command}`);
-  }
+  if (command !== "search") throw new Error(`Unknown command: ${command}`);
   const databasePath = required(options, "database");
   const query = required(options, "query");
-  const database = new DatabaseSync(databasePath, { readOnly: true, timeout: integerOption(options, "busy-timeout-ms", 500) });
+  const hasIndex = typeof options.index === "string";
+  const hasExtension = typeof options.extension === "string";
+  if (hasIndex !== hasExtension) throw new Error("--index and --extension must be supplied together.");
+  const busyTimeoutMs = integerOption(options, "busy-timeout-ms", 500);
+  const database = new DatabaseSync(databasePath, { readOnly: true, timeout: busyTimeoutMs });
   let search: OcrSearch | undefined;
   try {
-    const japanese = command === "search-japanese" ? {
+    const japanese = hasIndex ? {
       indexPath: required(options, "index"),
       extensionPath: required(options, "extension"),
-      busyTimeoutMs: integerOption(options, "busy-timeout-ms", 500),
-      maxLimit: 20,
+      busyTimeoutMs,
     } : undefined;
-    if (japanese) console.error("Initializing Japanese search Worker (Vaporetto model initialization may take several seconds)...");
     search = new OcrSearch({
       database,
       ...(japanese ? { japanese } : {}),
       standard: { defaultLimit: 20, maxLimit: 50, snippetLength: 160 },
     });
     const reviewed = booleanOption(options, "reviewed");
-    const label = options.label;
     const limit = integerOption(options, "limit", 20);
     const offset = integerOption(options, "offset", 0);
-    const mode = options.mode ?? "any";
-    if (mode !== "any" && mode !== "all") throw new Error("--mode must be any or all.");
-    const result = command === "search"
-      ? await search.search({
-          query: parseQuery(query),
-          ...(label === undefined ? {} : { label: String(label) }),
-          ...(reviewed === undefined ? {} : { reviewed }),
-          limit,
-          offset,
-          ...(options["after-id"] === undefined ? {} : { afterId: integerOption(options, "after-id", 0) }),
-        })
-      : await search.searchJapanese({
-          query,
-          mode,
-          ...(label === undefined ? {} : { label: String(label) }),
-          ...(reviewed === undefined ? {} : { reviewed }),
-          limit,
-          offset,
-        });
+    const result = await search.search({
+      query: parseQuery(query),
+      ...(options.label === undefined ? {} : { label: String(options.label) }),
+      ...(reviewed === undefined ? {} : { reviewed }),
+      limit,
+      offset,
+      ...(options["after-id"] === undefined ? {} : { afterId: integerOption(options, "after-id", 0) }),
+    });
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   } finally {
     search?.close();
