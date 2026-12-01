@@ -70,6 +70,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
   try {
     assert.equal(search.japaneseEnabled, true);
     await search.ready();
+    assert.equal(search.getJapaneseStatus()?.state, "ready");
     const result = await search.search({
       query: { type: "term", value: fixture.query },
       label: "テスト書籍",
@@ -132,6 +133,7 @@ test("Japanese index is optional and standard search remains available when it i
   const search = new OcrSearch({ database });
   try {
     assert.equal(search.japaneseEnabled, false);
+    assert.equal(search.getJapaneseStatus(), null);
     await assert.rejects(search.ready(), SearchUnavailableError);
     const result = await search.search({ query: "sample", limit: 10 });
     assert.equal(result.returned, result.results.length);
