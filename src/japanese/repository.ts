@@ -4,10 +4,20 @@ import { SearchBusyError, SearchCancelledError, SearchUnavailableError, SearchWo
 import { SearchQueryValidationError } from "../query.js";
 import { WorkerHost, type WorkerGeneration, type WorkerHostFailure, type WorkerThreadLike } from "../worker-host.js";
 
+export type JapaneseSearchStatusState = "starting" | "ready" | "recovering" | "unavailable" | "closed";
+
+export interface JapaneseSearchStatus {
+  state: JapaneseSearchStatusState;
+  code: string;
+  retryable: boolean;
+}
+
 export interface JapaneseSearchOptions {
   indexPath: string;
   extensionPath: string;
   busyTimeoutMs: number;
+  /** Require Japanese search and prohibit standard-only fallback. Defaults to false. */
+  required?: boolean;
   /** Maximum active + queued requests. Defaults to 4; valid range is 1–64. */
   maxPendingRequests?: number;
   log?: (...args: unknown[]) => void;
@@ -157,6 +167,36 @@ export class JapaneseSearchRepository {
       throw new SearchUnavailableError("Japanese search files are unavailable.", { cause });
     }
     return new JapaneseSearchRepository(options);
+  }
+
+  /** Return a side-effect-free, consumer-safe snapshot of Worker readiness. */
+  getStatus(): JapaneseSearchStatus {
+    const lifecycle = this.state.lifecycle;
+    switch (lifecycle.kind) {
+      case "starting":
+        return { state: "starting", code: "JAPANESE_WORKER_STARTING", retryable: true };
+      case "ready":
+        return { state: "ready", code: "JAPANESE_SEARCH_READY", retryable: false };
+      case "terminating":
+      case "backoff":
+        return { state: "recovering", code: "JAPANESE_WORKER_RECOVERING", retryable: true };
+      case "idle":
+        return lifecycle.startupFailurePending
+          ? { state: "recovering", code: "JAPANESE_WORKER_RECOVERY_PENDING", retryable: true }
+          : { state: "unavailable", code: "JAPANESE_WORKER_STOPPED", retryable: true };
+      case "dead":
+        return {
+          state: "unavailable",
+          code: lifecycle.reason === "retry-exhausted"
+            ? "JAPANESE_WORKER_RETRY_EXHAUSTED"
+            : "JAPANESE_WORKER_STARTUP_FAILED",
+          retryable: false,
+        };
+      case "closed":
+        return { state: "closed", code: "JAPANESE_SEARCH_CLOSED", retryable: false };
+      default:
+        return assertNever(lifecycle);
+    }
   }
 
   /** Resolve when a ready Worker is available; this demand also drives bounded recovery. */
