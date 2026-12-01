@@ -28,13 +28,16 @@ export class OcrSearch {
   private readonly japanese: JapaneseSearchRepository | undefined;
   private readonly database: DatabaseSync;
   private japaneseAttached = false;
+  private readonly japaneseConfigured: boolean;
   private readonly japaneseRequired: boolean;
+  private japaneseInitializationFailed = false;
   private closed = false;
 
   constructor(options: OcrSearchOptions) {
     assertSearchDatabaseCompatible(options.database);
     this.database = options.database;
     this.standard = new StandardSearchRepository(options.database, options.standard);
+    this.japaneseConfigured = options.japanese !== undefined;
     this.japaneseRequired = options.japanese?.required === true;
     if (this.japaneseRequired && !options.japanese) {
       throw new SearchQueryValidationError("Japanese search is required but no Japanese search options were provided.");
@@ -63,7 +66,8 @@ export class OcrSearch {
         }
         this.japanese = JapaneseSearchRepository.open(options.japanese);
       } catch (error) {
-        options.japanese.log?.("[ocr-search] Japanese index unavailable; using standard search only:", error);
+        options.japanese.log?.("[ocr-search] Japanese index initialization failed:", error);
+        this.japaneseInitializationFailed = true;
         if (this.japaneseAttached) {
           try { this.database.exec("DETACH DATABASE ocr_search_japanese"); } catch { /* Preserve standard-search availability. */ }
           this.japaneseAttached = false;
@@ -85,7 +89,15 @@ export class OcrSearch {
 
   /** A side-effect-free snapshot; null means Japanese search was not configured. */
   getJapaneseStatus(): JapaneseSearchStatus | null {
-    return this.japanese?.getStatus() ?? null;
+    if (!this.japaneseConfigured) return null;
+    if (this.closed) {
+      return { state: "closed", code: "JAPANESE_SEARCH_CLOSED", retryable: false };
+    }
+    if (this.japanese) return this.japanese.getStatus();
+    if (this.japaneseInitializationFailed) {
+      return { state: "unavailable", code: "JAPANESE_INDEX_INITIALIZATION_FAILED", retryable: false };
+    }
+    return { state: "unavailable", code: "JAPANESE_SEARCH_UNAVAILABLE", retryable: false };
   }
 
   /** Resolve when the configured Japanese tokenizer Worker is ready. */
