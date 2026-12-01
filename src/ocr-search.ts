@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { SearchQueryValidationError } from "./query.js";
-import { extractAllTerms, parseSearchQuery } from "./query.js";
+import { extractAllTerms, extractPhraseTerms, parseSearchQuery } from "./query.js";
 import { SearchCancelledError, SearchUnavailableError } from "./errors.js";
 import { StandardSearchRepository, type StandardSearchOptions, type StandardSearchRequest, type StandardSearchResult } from "./standard-search.js";
 import { assertSearchDatabaseCompatible } from "./testing.js";
@@ -116,25 +116,33 @@ export class OcrSearch {
     if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
     if (signal?.aborted) throw new SearchCancelledError();
 
+    const ast = parseSearchQuery(request?.query);
+    const terms = [...new Set(extractAllTerms(ast))];
+    const phraseTerms = new Set(extractPhraseTerms(ast));
+    const requiresJapanese = this.japaneseRequired || phraseTerms.size > 0;
+    if (requiresJapanese && (!this.japaneseEnabled || !this.japanese)) {
+      throw new SearchUnavailableError("This query requires an available Japanese search index and tokenizer.", {
+        retryable: true,
+      });
+    }
+
     let japaneseMatches: Map<string, readonly string[]> | undefined;
     if (this.japaneseEnabled && this.japanese) {
       try {
-        const ast = parseSearchQuery(request?.query);
-        const terms = [...new Set(extractAllTerms(ast))];
         japaneseMatches = new Map();
         // The AST is bounded to 32 nodes. Sequential tokenization keeps the
         // Worker queue bounded and avoids loading multiple language models.
         for (const term of terms) {
           if (signal?.aborted) throw new SearchCancelledError();
           const tokens = await this.japanese.tokenize(term, signal);
-          if (tokens.length === 0 && this.japaneseRequired) {
+          if (tokens.length === 0 && (this.japaneseRequired || phraseTerms.has(term))) {
             throw new SearchQueryValidationError("The Japanese tokenizer produced no searchable tokens for a query term.");
           }
           if (tokens.length > 0) japaneseMatches.set(term, tokens);
         }
       } catch (error) {
         if (error instanceof SearchCancelledError || signal?.aborted) throw error;
-        if (this.japaneseRequired) throw error;
+        if (requiresJapanese) throw error;
         // In optional mode, a broken or unavailable Worker must not disable
         // ordinary OCR search. Required mode deliberately never reaches fallback.
         japaneseMatches = undefined;
