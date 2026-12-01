@@ -235,6 +235,7 @@ test("unavailable optional Japanese files fall back to standard search", async (
 test("root API exposes one search request/result contract and shared errors", async () => {
   const api = await import("../src/index.js");
   assert.equal(typeof api.createOcrSearch, "function");
+  assert.equal(typeof api.extractPhraseTerms, "function");
   assert.equal(typeof api.OcrSearchError, "function");
   assert.equal("compileQuery" in api, false);
   assert.equal("StandardSearchRepository" in api, false);
