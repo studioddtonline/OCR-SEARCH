@@ -5,6 +5,7 @@ export {
   MAX_QUERY_TERM_CODE_POINTS,
   SearchQueryValidationError,
   extractPositiveTerms,
+  extractPhraseTerms,
   parseSearchQuery,
   type QueryNode,
 } from "./query.js";
