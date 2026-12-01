@@ -11,7 +11,7 @@
 
 - ひとつの `OcrSearch.search()` が標準検索と日本語検索を統合する。
 - 検索条件は `term` / `and` / `or` / `not` の AST。term は通常検索が既定で、`match: "phrase"` は日本語 token sequence の順序付き隣接 phrase 検索になる。
-- 各 `term` は標準 OCR index と、利用可能なら日本語 FTS index の両方を検索する。
+- 通常の `term` は標準 OCR index と、利用可能なら日本語 FTS index の両方を検索する。`match: "phrase"` の term は日本語 FTS index のみを検索する。
 - AND / OR / NOT は同じ SQL 式で評価する。NOT は候補ページだけでなく、全 eligible source row に対して適用する。
 - 日本語 index は既定で任意。通常は未設定・初期化失敗時に標準検索へフォールバックするが、`japanese.required: true` を指定すると日本語検索を必須にし、fallback を禁止する。
 - 結果は live source DB から取得し、ID 昇順。日本語 BM25 score と標準検索 score を混ぜない。
