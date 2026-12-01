@@ -2,7 +2,7 @@
 
 OCR-SEARCH の日本語検索は、標準検索とは別 API ではありません。ひとつの Boolean AST を SQLite 上で評価し、各 `term` を標準 OCR index と日本語 FTS5 index の両方に照合します。
 
-日本語検索は optional です。`japanese` option を省略すれば Worker／native model は初期化されません。設定した index や extension、Worker が利用できない場合も標準検索は継続します。
+日本語検索は既定で optional です。`japanese` option を省略すれば Worker／native model は初期化されません。設定した index や extension、Worker が利用できない場合も標準検索は継続します。Web UI など日本語検索を必須とする consumer は `japanese.required: true` を指定し、標準検索への fallback を禁止できます。
 
 ## 1. Install the native extension
 
@@ -46,6 +46,7 @@ const search = new OcrSearch({
     extensionPath: "/absolute/path/libsqlite_vaporetto.so",
     busyTimeoutMs: 500,
     maxPendingRequests: 4,
+    required: true,
   },
 });
 
@@ -84,9 +85,11 @@ AST は最大深度8、最大32 nodes、term は最大500 Unicode code points。
 ## 4. Runtime and fallback behavior
 
 - `japanese` option を省略した場合、Worker を起動しません。
-- index／extension が存在しない、index validation に失敗する、Worker が起動できない、tokenization が利用できない場合は standard-only search に fallback します。
+- `japanese.required` は既定で false。optional mode では index／extension／Worker／tokenizer が利用できない場合に standard-only search に fallback します。
+- `japanese.required: true` では、index attach／validation／Worker 作成に失敗した場合は constructor が `SearchUnavailableError` を投げます。Worker の非同期 startup failure は `ready()` が reject します。検索中の tokenizer／Worker failure も search() が reject し、standard-only fallback はしません。tokenizer が検索可能 token を返さない term は `SearchQueryValidationError` とします。
 - `ready(signal)` は日本語 tokenizer Worker の準備完了を待ちます。AbortSignal はその caller の待機を解除します。起動中 Worker 自体は停止しません。
-- `japaneseEnabled` は日本語 index が attach され Worker が作成されたかを示します。Worker が現在 ready かどうかは `ready()` で確認します。
+- `japaneseEnabled` は日本語 index が attach され Worker が作成されたかを示します。Worker が現在 ready かどうかは `ready()` または `getJapaneseStatus()` で確認します。
+- `getJapaneseStatus()` は副作用のない snapshot を返します。state は `starting` / `ready` / `recovering` / `unavailable` / `closed`、加えて stable `code` と `retryable` を返します。Japanese search を設定していない場合は null です。status の取得と次の検索の間に Worker が停止する race はあり得るため、search() 自体も失敗を処理する必要があります。
 - 日本語 index は source DB connection に read-only で attach されます。SQL compiler は同じ SQLite statement 内で標準 FTS5 と日本語 FTS5 を照合します。
 - Worker は Vaporetto tokenization を担当します。日本語 index の検索、AST Boolean evaluation、filtering、pagination は source DB connection 上で実行されます。
 - 検索結果は source DB の live fields を返し、`id ASC` で並びます。標準検索と日本語 BM25 score を混ぜないため、score は返しません。
