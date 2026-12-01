@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { OcrSearch } from "../src/ocr-search.js";
@@ -27,16 +28,7 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     { id: 105, text: "犬と猫" },
     { id: 106, text: "猫犬" },
   ];
-  const database = createStandardSearchFixture("keyset-pagination");
-  const sourceInsert = database.prepare(
-    "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
-  );
-  for (const document of documents) {
-    sourceInsert.run(document.id, "Phrase fixture", `${document.id}.webp`, document.text, 1);
-  }
-  database.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
-
-  const directory = await import("node:fs/promises").then(fs => fs.mkdtemp("/tmp/ocr-search-phrase-"));
+  const directory = mkdtempSync(join(tmpdir(), "ocr-search-phrase-"));
   const indexPath = resolve(directory, "japanese.sqlite");
   const indexDb = new DatabaseSync(indexPath, { allowExtension: true });
   let queryTokens: string[] = [];
@@ -84,6 +76,15 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     indexDb.close();
   }
 
+  const database = createStandardSearchFixture("keyset-pagination");
+  const sourceInsert = database.prepare(
+    "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
+  );
+  for (const document of documents) {
+    sourceInsert.run(document.id, "Phrase fixture", `${document.id}.webp`, document.text, 1);
+  }
+  database.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
+
   const search = new OcrSearch({
     database,
     japanese: { indexPath, extensionPath, busyTimeoutMs: 500, required: true },
@@ -114,8 +115,7 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
   } finally {
     search.close();
     database.close();
-    const fs = await import("node:fs/promises");
-    await fs.rm(directory, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
