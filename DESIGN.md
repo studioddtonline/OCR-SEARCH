@@ -3,7 +3,7 @@
 The unified AST search API supersedes the separate standard/Japanese query APIs described in older design notes below.
 
 - Public entry point: `OcrSearch.search({ query: QueryNode, ... })`.
-- Each AST `term` compiles to the standard OCR predicate OR a Japanese FTS5 rowid predicate when the optional Japanese index is available.
+- Each normal AST `term` compiles to the standard OCR predicate OR a Japanese FTS5 rowid predicate when the optional Japanese index is available. Phrase terms are Japanese FTS5-only.
 - AND / OR / NOT are compiled once from the same AST and evaluated by SQLite against the complete eligible source corpus.
 - The Japanese Worker only performs Vaporetto tokenization. The Japanese FTS5 database is attached read-only to the source DB connection; query evaluation, filters, pagination, and result hydration all use that connection.
 - Japanese search remains optional by default. Consumers may set `japanese.required: true` to make it mandatory; in that mode initialization and runtime tokenizer failures are surfaced and standard-only fallback is prohibited.
