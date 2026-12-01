@@ -32,7 +32,6 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
   const indexPath = resolve(directory, "japanese.sqlite");
   const indexDb = new DatabaseSync(indexPath, { allowExtension: true });
   let queryTokens: string[] = [];
-  const tokensById = new Map<number, string[]>();
   const ftsTokensById = new Map<number, string[]>();
   try {
     loadVaporettoExtension(indexDb, extensionPath);
@@ -63,7 +62,6 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     const insertFts = indexDb.prepare("INSERT INTO japanese_fts(rowid, search_text) VALUES (?, ?)");
     for (const document of documents) {
       const tokens = searchableTokens(tokenize.get(document.text)?.tokens);
-      tokensById.set(document.id, tokens);
       insertDocument.run(document.id, "Phrase fixture", `${document.id}.webp`, 1, document.text);
       insertFts.run(document.id, tokens.join(" "));
     }
