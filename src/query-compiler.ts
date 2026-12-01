@@ -9,6 +9,10 @@ function quoteFts5Token(token: string): string {
   return `"${token.replaceAll('"', '""')}"`;
 }
 
+function quoteFts5Phrase(tokens: readonly string[]): string {
+  return `"${tokens.join(" ").replaceAll('"', '""')}"`;
+}
+
 /**
  * Compile one AST against the live OCR database. When Japanese tokenization is
  * available, each term is the union of the ordinary OCR predicate and the
@@ -20,8 +24,19 @@ export function compileQuery(
 ): CompiledQuery {
   switch (node.type) {
     case "term": {
-      const standard = compileTerm(node.value);
       const tokens = japaneseMatches.get(node.value) ?? [];
+      if (node.match === "phrase") {
+        if (tokens.length === 0) return { sql: "0", params: [] };
+        return {
+          sql: `si.id IN (
+            SELECT rowid
+            FROM ocr_search_japanese.japanese_fts
+            WHERE japanese_fts MATCH ?
+          )`,
+          params: [quoteFts5Phrase(tokens)],
+        };
+      }
+      const standard = compileTerm(node.value);
       if (tokens.length === 0) return standard;
       const match = tokens.map(quoteFts5Token).join(" OR ");
       return {
