@@ -14,9 +14,9 @@ function quoteFts5Phrase(tokens: readonly string[]): string {
 }
 
 /**
- * Compile one AST against the live OCR database. When Japanese tokenization is
- * available, each term is the union of the ordinary OCR predicate and the
- * corresponding rowids in the attached Japanese FTS5 index.
+ * Compile one AST against the live OCR database. Normal terms combine the
+ * ordinary OCR predicate with Japanese FTS5 rowids when available. Phrase
+ * terms use only the ordered token phrase in the Japanese FTS5 index.
  */
 export function compileQuery(
   node: QueryNode,
