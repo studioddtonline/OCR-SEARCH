@@ -5,7 +5,7 @@ import { extractAllTerms, parseSearchQuery } from "./query.js";
 import { SearchCancelledError, SearchUnavailableError } from "./errors.js";
 import { StandardSearchRepository, type StandardSearchOptions, type StandardSearchRequest, type StandardSearchResult } from "./standard-search.js";
 import { assertSearchDatabaseCompatible } from "./testing.js";
-import { JapaneseSearchRepository, type JapaneseSearchOptions } from "./japanese/repository.js";
+import { JapaneseSearchRepository, type JapaneseSearchOptions, type JapaneseSearchStatus } from "./japanese/repository.js";
 
 export interface OcrSearchOptions {
   /** Caller-owned OCR database connection. OCR-SEARCH never closes it. */
@@ -28,12 +28,17 @@ export class OcrSearch {
   private readonly japanese: JapaneseSearchRepository | undefined;
   private readonly database: DatabaseSync;
   private japaneseAttached = false;
+  private readonly japaneseRequired: boolean;
   private closed = false;
 
   constructor(options: OcrSearchOptions) {
     assertSearchDatabaseCompatible(options.database);
     this.database = options.database;
     this.standard = new StandardSearchRepository(options.database, options.standard);
+    this.japaneseRequired = options.japanese?.required === true;
+    if (this.japaneseRequired && !options.japanese) {
+      throw new SearchQueryValidationError("Japanese search is required but no Japanese search options were provided.");
+    }
 
     if (options.japanese) {
       const maxPendingRequests = options.japanese.maxPendingRequests ?? 4;
@@ -63,6 +68,12 @@ export class OcrSearch {
           try { this.database.exec("DETACH DATABASE ocr_search_japanese"); } catch { /* Preserve standard-search availability. */ }
           this.japaneseAttached = false;
         }
+        if (this.japaneseRequired) {
+          throw new SearchUnavailableError("Required Japanese search could not be initialized.", {
+            cause: error,
+            retryable: false,
+          });
+        }
       }
     }
   }
@@ -70,6 +81,11 @@ export class OcrSearch {
   /** True only when the optional Japanese index is attached and its Worker was created. */
   get japaneseEnabled(): boolean {
     return this.japanese !== undefined && this.japaneseAttached;
+  }
+
+  /** A side-effect-free snapshot; null means Japanese search was not configured. */
+  getJapaneseStatus(): JapaneseSearchStatus | null {
+    return this.japanese?.getStatus() ?? null;
   }
 
   /** Resolve when the optional Japanese tokenizer Worker is ready. */
@@ -99,12 +115,16 @@ export class OcrSearch {
         for (const term of terms) {
           if (signal?.aborted) throw new SearchCancelledError();
           const tokens = await this.japanese.tokenize(term, signal);
+          if (tokens.length === 0 && this.japaneseRequired) {
+            throw new SearchQueryValidationError("The Japanese tokenizer produced no searchable tokens for a query term.");
+          }
           if (tokens.length > 0) japaneseMatches.set(term, tokens);
         }
       } catch (error) {
         if (error instanceof SearchCancelledError || signal?.aborted) throw error;
-        // The Japanese index is an optional accelerator/source. A broken or
-        // unavailable Worker must never disable ordinary OCR search.
+        if (this.japaneseRequired) throw error;
+        // In optional mode, a broken or unavailable Worker must not disable
+        // ordinary OCR search. Required mode deliberately never reaches fallback.
         japaneseMatches = undefined;
       }
     }
