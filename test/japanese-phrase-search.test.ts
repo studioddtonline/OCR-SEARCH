@@ -33,6 +33,7 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
   const indexDb = new DatabaseSync(indexPath, { allowExtension: true });
   let queryTokens: string[] = [];
   const tokensById = new Map<number, string[]>();
+  const ftsTokensById = new Map<number, string[]>();
   try {
     loadVaporettoExtension(indexDb, extensionPath);
     indexDb.enableLoadExtension(false);
@@ -53,6 +54,7 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
         ocr_text TEXT NOT NULL
       );
       CREATE VIRTUAL TABLE japanese_fts USING fts5(search_text, content='', tokenize='unicode61');
+      CREATE VIRTUAL TABLE japanese_vocab USING fts5vocab(japanese_fts, 'instance');
     `);
     const tokenize = indexDb.prepare("SELECT vaporetto_split(?, ' ') AS tokens");
     const insertDocument = indexDb.prepare(
@@ -67,6 +69,11 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     }
     queryTokens = searchableTokens(tokenize.get("猫 犬")?.tokens);
     assert.deepEqual(queryTokens, ["猫", "犬"]);
+    for (const row of indexDb.prepare("SELECT doc, term FROM japanese_vocab ORDER BY doc, offset").all() as Array<{ doc: number; term: string }>) {
+      const existing = ftsTokensById.get(row.doc) ?? [];
+      existing.push(row.term);
+      ftsTokensById.set(row.doc, existing);
+    }
     indexDb.prepare("INSERT INTO japanese_search_meta VALUES (1, 2, 'vaporetto-pretokenized-unicode61', ?, ?, ?)").run(
       new Date().toISOString(),
       documents.length,
@@ -97,7 +104,7 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     });
     const expectedIds = documents
       .filter(document => {
-        const tokens = tokensById.get(document.id)!;
+        const tokens = ftsTokensById.get(document.id) ?? [];
         return tokens.some((_, index) =>
           queryTokens.every((token, offset) => tokens[index + offset] === token),
         );
@@ -108,8 +115,8 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     assert.ok(result.results.some(row => row.id === 101), "Japanese comma separator must normalize away");
     assert.ok(result.results.some(row => row.id === 102), "Japanese full stop separator must normalize away");
     assert.ok(result.results.some(row => row.id === 103), "line break separator must normalize away");
-    assert.ok(tokensById.get(104)!.includes("と"), "the particle must remain a searchable token");
-    assert.ok(tokensById.get(105)!.includes("と"), "the particle must remain a searchable token");
+    assert.ok(ftsTokensById.get(104)!.includes("と"), "the particle must remain a searchable token");
+    assert.ok(ftsTokensById.get(105)!.includes("と"), "the particle must remain a searchable token");
     assert.ok(!result.results.some(row => row.id === 104), "phrase matching must not skip a particle");
     assert.ok(!result.results.some(row => row.id === 105), "reverse token order must not match");
   } finally {
