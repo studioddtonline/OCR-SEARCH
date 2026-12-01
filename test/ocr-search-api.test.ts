@@ -1,6 +1,6 @@
 import type { SearchOptions, SearchRequest, SearchResult } from "../src/index.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -138,6 +138,70 @@ test("Japanese index is optional and standard search remains available when it i
   } finally {
     search.close();
     database.close();
+  }
+});
+
+test("required Japanese mode rejects missing index and extension during construction", () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  try {
+    assert.throws(
+      () => new OcrSearch({
+        database,
+        japanese: {
+          indexPath: "/path/that/does/not/exist/japanese.sqlite",
+          extensionPath: "/path/that/does/not/exist/libsqlite_vaporetto.so",
+          busyTimeoutMs: 500,
+          required: true,
+        },
+      }),
+      SearchUnavailableError,
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test("required Japanese mode never falls back after Worker startup failure", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ocr-search-required-japanese-"));
+  const indexPath = join(directory, "japanese.sqlite");
+  const extensionPath = join(directory, "invalid-extension.so");
+  const indexDb = new DatabaseSync(indexPath);
+  indexDb.exec(`
+    CREATE TABLE japanese_search_meta (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      schema_version INTEGER NOT NULL,
+      tokenizer TEXT NOT NULL,
+      indexed_at TEXT NOT NULL,
+      source_record_count INTEGER NOT NULL,
+      source_max_id INTEGER NOT NULL
+    );
+    INSERT INTO japanese_search_meta VALUES (1, 2, 'vaporetto-pretokenized-unicode61', '2026-01-01T00:00:00.000Z', 1, 1);
+    CREATE TABLE japanese_documents (
+      source_id INTEGER PRIMARY KEY, file_path TEXT, file_name TEXT, reviewed INTEGER, ocr_text TEXT NOT NULL
+    );
+    CREATE VIRTUAL TABLE japanese_fts USING fts5(search_text, content='', tokenize='unicode61');
+  `);
+  indexDb.close();
+  writeFileSync(extensionPath, "not a native SQLite extension");
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({
+    database,
+    japanese: { indexPath, extensionPath, busyTimeoutMs: 500, required: true },
+  });
+  try {
+    await assert.rejects(search.ready(), SearchUnavailableError);
+    assert.deepEqual(search.getJapaneseStatus(), {
+      state: "unavailable",
+      code: "JAPANESE_WORKER_STARTUP_FAILED",
+      retryable: false,
+    });
+    // "sample" is present in the standard fixture. Returning rows here would
+    // prove that the failed Japanese path silently fell back to standard search.
+    await assert.rejects(search.search({ query: "sample", limit: 10 }), SearchUnavailableError);
+  } finally {
+    search.close();
+    database.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
