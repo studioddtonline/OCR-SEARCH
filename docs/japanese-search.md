@@ -91,7 +91,8 @@ AST term に `match: "phrase"` を指定すると、Vaporetto が生成した to
 
 
 
-- `term`: 標準検索 predicate OR 日本語 FTS match
+- 通常 `term`: 標準検索 predicate OR 日本語 FTS match
+- phrase `term` (`match: "phrase"`): 日本語 FTS5 のみで順序付き隣接 token sequence を照合
 - `and`: すべての child condition が一致
 - `or`: いずれかの child condition が一致
 - `not`: child condition の否定
