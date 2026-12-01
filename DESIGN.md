@@ -8,6 +8,7 @@ The unified AST search API supersedes the separate standard/Japanese query APIs 
 - The Japanese Worker only performs Vaporetto tokenization. The Japanese FTS5 database is attached read-only to the source DB connection; query evaluation, filters, pagination, and result hydration all use that connection.
 - Japanese search remains optional by default. Consumers may set `japanese.required: true` to make it mandatory; in that mode initialization and runtime tokenizer failures are surfaced and standard-only fallback is prohibited.
 - `OcrSearch.getJapaneseStatus()` returns a side-effect-free status snapshot (`starting`, `ready`, `recovering`, `unavailable`, `closed`) with a stable code and retryability flag. It returns `null` when Japanese search is not configured.
+- A term may opt into `match: "phrase"`. Phrase terms use only the Japanese FTS5 index with an ordered adjacent token phrase; they require Japanese search even when the instance otherwise uses optional mode. No standard-only fallback is permitted for a phrase term.
 - Unified results use live source fields and deterministic `id ASC` ordering; Japanese BM25 scores are not mixed with standard results.
 
 The sections below contain the historical design context and test rationale. Where they describe `searchJapanese()`, the `search-japanese` CLI command, separate result schemas, candidate-ID hydration, or BM25 ranking, those details are superseded by the v0.5.0 architecture above.
