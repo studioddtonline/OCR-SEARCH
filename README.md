@@ -13,7 +13,7 @@
 - 検索条件は `term` / `and` / `or` / `not` の AST。
 - 各 `term` は標準 OCR index と、利用可能なら日本語 FTS index の両方を検索する。
 - AND / OR / NOT は同じ SQL 式で評価する。NOT は候補ページだけでなく、全 eligible source row に対して適用する。
-- 日本語 index は任意。設定しない場合は Worker を起動しない。index／extension／Worker が利用できない場合も標準検索へフォールバックする。
+- 日本語 index は既定で任意。通常は未設定・初期化失敗時に標準検索へフォールバックするが、`japanese.required: true` を指定すると日本語検索を必須にし、fallback を禁止する。
 - 結果は live source DB から取得し、ID 昇順。日本語 BM25 score と標準検索 score を混ぜない。
 - `reviewed=0` のみ未レビューとする共有 semantics。
 - caller-owned `DatabaseSync` の open / close は consumer が所有する。
@@ -88,11 +88,13 @@ const search = new OcrSearch({
     extensionPath: "/absolute/path/libsqlite_vaporetto.so",
     busyTimeoutMs: 500,
     maxPendingRequests: 4,
+    required: true,
   },
 });
 
 try {
   await search.ready(AbortSignal.timeout(180_000));
+  const status = search.getJapaneseStatus(); // { state: "ready", code, retryable }
   // 同じ AST の各 term が標準 index と日本語 index の双方で評価される。
   const result = await search.search({
     query: {
@@ -110,7 +112,7 @@ try {
 }
 ```
 
-日本語検索を無効にする場合は `japanese` option を省略します。index／extension が見つからない、Worker 起動に失敗する、tokenizer が利用できない場合は、標準検索だけで継続します。日本語 index は read-only で source DB に attach され、検索処理は source DB 上の同一 SQL 式で実行されます。
+日本語検索を無効にする場合は `japanese` option を省略します。`required` は既定で `false` です。既定の optional mode では index／extension が見つからない、Worker 起動に失敗する、tokenizer が利用できない場合に標準検索だけで継続します。`required: true` の場合、初期化失敗は constructor が `SearchUnavailableError` を投げ、ready 後の Worker／tokenizer 障害も search() がそのままエラーにします。標準検索への fallback は行いません。`getJapaneseStatus()` は `starting` / `ready` / `recovering` / `unavailable` / `closed` と安定 code、retryable を含む snapshot を返します。日本語検索を設定していない場合は `null` です。status 取得後に Worker が停止する race はあり得るため、search() 自体のエラー処理も必要です。日本語 index は read-only で source DB に attach され、検索処理は source DB 上の同一 SQL 式で実行されます。
 
 日本語 index の再構築・置換後は、利用側アプリケーションを再起動してください。index は構築時点の snapshot なので、OCR 本文の追加・変更は index 再構築まで日本語検索候補に反映されません。結果の label、fileName、reviewed、snippet は live source DB から取得します。
 
