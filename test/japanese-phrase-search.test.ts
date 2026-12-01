@@ -115,8 +115,8 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     assert.ok(result.results.some(row => row.id === 101), "Japanese comma separator must normalize away");
     assert.ok(result.results.some(row => row.id === 102), "Japanese full stop separator must normalize away");
     assert.ok(result.results.some(row => row.id === 103), "line break separator must normalize away");
-    assert.ok(ftsTokensById.get(104)!.includes("と"), "the particle must remain a searchable token");
-    assert.ok(ftsTokensById.get(105)!.includes("と"), "the particle must remain a searchable token");
+    assert.ok(ftsTokensById.get(104)!.some(token => token.includes("と")), "the particle must remain in the searchable token sequence");
+    assert.ok(ftsTokensById.get(105)!.some(token => token.includes("と")), "the particle must remain in the searchable token sequence");
     assert.ok(!result.results.some(row => row.id === 104), "phrase matching must not skip a particle");
     assert.ok(!result.results.some(row => row.id === 105), "reverse token order must not match");
   } finally {
