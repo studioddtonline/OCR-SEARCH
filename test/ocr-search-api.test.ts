@@ -219,6 +219,11 @@ test("unavailable optional Japanese files fall back to standard search", async (
   });
   try {
     assert.equal(search.japaneseEnabled, false);
+    assert.deepEqual(search.getJapaneseStatus(), {
+      state: "unavailable",
+      code: "JAPANESE_INDEX_INITIALIZATION_FAILED",
+      retryable: false,
+    });
     const result = await search.search({ query: "sample", limit: 10 });
     assert.equal(result.returned, result.results.length);
   } finally {
