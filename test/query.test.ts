@@ -8,6 +8,7 @@ import {
   SearchQueryValidationError,
   parseSearchQuery,
   extractPositiveTerms,
+  extractPhraseTerms,
 } from "../src/query.js";
 import { compileQuery } from "../src/query-compiler.js";
 
@@ -50,6 +51,47 @@ test("compiler uses literal instr for short terms and quoted FTS parameters for 
   const long = compileQuery(parseSearchQuery('a"bc'));
   assert.match(long.sql, /images_fts MATCH \?/);
   assert.deepEqual(long.params, ['"a""bc"']);
+});
+
+test("phrase term mode is preserved in the AST and extracted through Boolean nodes", () => {
+  const ast = parseSearchQuery({
+    type: "and",
+    nodes: [
+      { type: "term", value: "猫 犬", match: "phrase" },
+      { type: "not", node: { type: "term", value: "翻訳" } },
+    ],
+  });
+  assert.deepEqual(ast, {
+    type: "and",
+    nodes: [
+      { type: "term", value: "猫 犬", match: "phrase" },
+      { type: "not", node: { type: "term", value: "翻訳" } },
+    ],
+  });
+  assert.deepEqual(extractPhraseTerms(ast), ["猫 犬"]);
+  assert.deepEqual(extractPhraseTerms(parseSearchQuery("猫 犬")), []);
+  assert.throws(
+    () => parseSearchQuery({ type: "term", value: "猫 犬", match: "near" }),
+    SearchQueryValidationError,
+  );
+});
+
+test("compiler emits an ordered FTS5 phrase predicate without standard-search fallback", () => {
+  const ast = parseSearchQuery({ type: "term", value: "猫 犬", match: "phrase" });
+  const compiled = compileQuery(ast, new Map([["猫 犬", ["猫", "犬"]]]));
+  assert.match(compiled.sql, /japanese_fts MATCH \?/);
+  assert.doesNotMatch(compiled.sql, /images_fts|instr\(/);
+  assert.deepEqual(compiled.params, ['"猫 犬"']);
+
+  const escaped = compileQuery(
+    parseSearchQuery({ type: "term", value: '猫 "犬"', match: "phrase" }),
+    new Map([['猫 "犬"', ["猫", '犬"']]]),
+  );
+  assert.deepEqual(escaped.params, ['"猫 犬"""']);
+
+  const missingTokens = compileQuery(ast);
+  assert.equal(missingTokens.sql, "0");
+  assert.deepEqual(missingTokens.params, []);
 });
 
 test("positive terms account for NOT parity", () => {
