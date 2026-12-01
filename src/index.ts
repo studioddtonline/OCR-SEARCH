@@ -28,5 +28,5 @@ export {
   type SearchRequest,
   type SearchResult,
 } from "./ocr-search.js";
-export type { JapaneseSearchOptions } from "./japanese/repository.js";
+export type { JapaneseSearchOptions, JapaneseSearchStatus, JapaneseSearchStatusState } from "./japanese/repository.js";
 export type { OcrSearchHit } from "./types.js";
