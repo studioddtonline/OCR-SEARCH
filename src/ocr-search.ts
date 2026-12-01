@@ -12,8 +12,8 @@ export interface OcrSearchOptions {
   database: DatabaseSync;
   standard?: StandardSearchOptions;
   /**
-   * Optional Japanese index. When omitted or unavailable, search transparently
-   * uses the standard OCR index and does not start a Worker.
+   * Optional Japanese index. By default, unavailable Japanese search falls
+   * back to standard OCR search. Set required: true to prohibit that fallback.
    */
   japanese?: JapaneseSearchOptions;
 }
@@ -88,7 +88,7 @@ export class OcrSearch {
     return this.japanese?.getStatus() ?? null;
   }
 
-  /** Resolve when the optional Japanese tokenizer Worker is ready. */
+  /** Resolve when the configured Japanese tokenizer Worker is ready. */
   ready(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
       return Promise.reject(new SearchCancelledError("Japanese search readiness wait was cancelled.", { cause: signal.reason }));
