@@ -9,10 +9,10 @@ import { createStandardSearchFixture } from "./support/standard-search-fixture.m
 import { loadVaporettoExtension } from "./support/sqlite-vaporetto-extension.js";
 
 const extensionPath = resolve(process.env.SQLITE_VAPORETTO_EXTENSION ?? "native/sqlite-vaporetto/libsqlite_vaporetto.so");
-const searchableToken = /[\\p{L}\\p{N}]/u;
+const searchableToken = /[\p{L}\p{N}]/u;
 
 function searchableTokens(value: unknown): string[] {
-  return String(value ?? "").split(/\\s+/u).filter(token => token.length > 0 && searchableToken.test(token));
+  return String(value ?? "").split(/\s+/u).filter(token => token.length > 0 && searchableToken.test(token));
 }
 
 test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese search", {
@@ -22,7 +22,7 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     { id: 100, text: "猫 犬" },
     { id: 101, text: "猫、犬" },
     { id: 102, text: "猫。犬" },
-    { id: 103, text: "猫\\n犬" },
+    { id: 103, text: "猫\n犬" },
     { id: 104, text: "猫と犬" },
     { id: 105, text: "犬と猫" },
     { id: 106, text: "猫犬" },
