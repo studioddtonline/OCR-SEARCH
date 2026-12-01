@@ -10,7 +10,7 @@
 ## 主な仕様
 
 - ひとつの `OcrSearch.search()` が標準検索と日本語検索を統合する。
-- 検索条件は `term` / `and` / `or` / `not` の AST。
+- 検索条件は `term` / `and` / `or` / `not` の AST。term は通常検索が既定で、`match: "phrase"` は日本語 token sequence の順序付き隣接 phrase 検索になる。
 - 各 `term` は標準 OCR index と、利用可能なら日本語 FTS index の両方を検索する。
 - AND / OR / NOT は同じ SQL 式で評価する。NOT は候補ページだけでなく、全 eligible source row に対して適用する。
 - 日本語 index は既定で任意。通常は未設定・初期化失敗時に標準検索へフォールバックするが、`japanese.required: true` を指定すると日本語検索を必須にし、fallback を禁止する。
@@ -66,7 +66,7 @@ try {
 }
 ```
 
-文字列 query は単一 `term` として扱われます。Boolean 演算子は AST で明示します。AST の最大深度は8、最大 node 数は32、term は最大500 Unicode code points です。NOT-only query は許可しません。
+文字列 query は単一 `term` として扱われます。Boolean 演算子は AST で明示します。AST の最大深度は8、最大 node 数は32、term は最大500 Unicode code points です。NOT-only query は許可しません。 phrase term は `{ type: "term", value: "猫 犬", match: "phrase" }` のように AST で指定します。phrase term は日本語 index を必須とし、未設定・利用不能時は standard-only fallback せず `SearchUnavailableError` を返します。文字列 query の引用符構文は提供せず、UI 側で raw text を独自 parser に通す必要もありません。
 
 `OcrSearch.search()` は Promise を返しますが、SQLite query 自体は呼び出し元 thread 上で同期実行されます。Promise 化は non-blocking 化を意味しません。AbortSignal は処理開始前または日本語 tokenization 待機中の cancel を扱います。実行中の同期 SQLite query は中断しません。
 
