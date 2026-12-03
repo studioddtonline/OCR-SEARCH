@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { StandardSearchRepository } from "../src/standard-search.js";
-import { SearchCancelledError, SearchQueryValidationError } from "../src/index.js";
+import { SearchCancelledError, SearchQueryError, SearchQueryValidationError } from "../src/index.js";
 
 interface FixtureRow {
   id: number; label: string; fileName: string; text: string; reviewed: number | null;
@@ -124,6 +124,28 @@ test("standard search excludes NULL OCR text from negative branches", async () =
       },
     });
     assert.deepEqual(result.results.map((row) => row.id), [1]);
+  } finally {
+    repository.close();
+    db.close();
+  }
+});
+
+
+test("phrase search does not retry without the Japanese index after SQL failure", async () => {
+  const scenario = baseline.cases.find(item => item.id === "keyset-pagination")!;
+  const db = createDb(scenario);
+  const repository = new StandardSearchRepository(db);
+  try {
+    await assert.rejects(
+      repository.search(
+        { query: { type: "term", value: "猫 犬", match: "phrase" } },
+        undefined,
+        new Map([["猫 犬", ["猫", "犬"]]]),
+        undefined,
+        false,
+      ),
+      SearchQueryError,
+    );
   } finally {
     repository.close();
     db.close();
