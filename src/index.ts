@@ -5,6 +5,7 @@ export {
   MAX_QUERY_TERM_CODE_POINTS,
   SearchQueryValidationError,
   extractPositiveTerms,
+  extractPhraseTerms,
   parseSearchQuery,
   type QueryNode,
 } from "./query.js";
@@ -30,3 +31,5 @@ export {
 } from "./ocr-search.js";
 export type { JapaneseSearchOptions, JapaneseSearchStatus, JapaneseSearchStatusState } from "./japanese/repository.js";
 export type { OcrSearchHit } from "./types.js";
+
+export type { SearchDiagnostics, SearchDiagnosticsLevel, SearchDiagnosticsRequest, SearchExecutionOptions, SearchStageDiagnostic } from "./diagnostics.js";

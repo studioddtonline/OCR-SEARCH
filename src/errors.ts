@@ -1,3 +1,5 @@
+import type { SearchDiagnostics } from "./diagnostics.js";
+
 export interface OcrSearchErrorOptions extends ErrorOptions {
   /** Whether retrying the same operation later may succeed. Defaults to false. */
   retryable?: boolean;
@@ -7,6 +9,7 @@ export interface OcrSearchErrorOptions extends ErrorOptions {
 export class OcrSearchError extends Error {
   readonly code: string;
   readonly retryable: boolean;
+  diagnostics?: SearchDiagnostics;
 
   constructor(message: string, code: string, options: OcrSearchErrorOptions = {}) {
     super(message, options);

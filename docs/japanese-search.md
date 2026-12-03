@@ -73,7 +73,26 @@ try {
 
 String query は単一 term として扱われます。Boolean conditions は AST で指定します。
 
-- `term`: 標準検索 predicate OR 日本語 FTS match
+### Phrase term
+
+AST term に `match: "phrase"` を指定すると、Vaporetto が生成した token sequence を順序付き・隣接の FTS5 phrase として検索します。
+
+```ts
+{ type: "term", value: "猫 犬", match: "phrase" }
+```
+
+- query term を Vaporetto で token 化し、検索可能 token の順序を維持して FTS5 phrase query にします。
+- 通常 term と異なり、phrase predicate は日本語 FTS5 のみを使います。標準 trigram / substring predicate を OR で混ぜません。
+- 句読点・空白の扱いは index builder と query tokenizer の searchable-token filter、および FTS5 unicode61 tokenizer の結果で決まります。句読点だけの token は除外されますが、文字・数字と句読点を含む token の扱いは fixture で固定します。
+- lexical token（助詞など）を飛び越えず、token order も維持します。近接検索や AND 検索ではありません。
+- phrase term は日本語 index が必須です。Japanese search が未設定・利用不能の場合、optional mode であっても標準検索へ fallback せず `SearchUnavailableError` を返します。
+- phrase term が検索可能 token を生成しない場合は `SearchQueryValidationError` を返します。
+- 文字列 query は引き続き単一の通常 term です。引用符による phrase parser は追加せず、consumer は構造化 AST を送ります。
+
+
+
+- 通常 `term`: 標準検索 predicate OR 日本語 FTS match
+- phrase `term` (`match: "phrase"`): 日本語 FTS5 のみで順序付き隣接 token sequence を照合
 - `and`: すべての child condition が一致
 - `or`: いずれかの child condition が一致
 - `not`: child condition の否定

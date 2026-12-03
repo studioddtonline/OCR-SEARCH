@@ -4,6 +4,7 @@ import { extractPositiveTerms, parseSearchQuery, SearchQueryValidationError, typ
 import { compileQuery } from "./query-compiler.js";
 import { reviewedSqlPredicate } from "./reviewed.js";
 import type { OcrSearchHit } from "./types.js";
+import { safeDiagnosticCode, type SearchDiagnosticsCollector } from "./diagnostics.js";
 
 export interface StandardSearchRequest {
   query: unknown;
@@ -21,6 +22,7 @@ export interface StandardSearchOptions {
 /** @deprecated Use OcrSearchHit from ocr-search/types. */
 export type StandardSearchHit = OcrSearchHit;
 export interface StandardSearchResult {
+  diagnostics?: import("./diagnostics.js").SearchDiagnostics;
   results: StandardSearchHit[];
   returned: number;
   offset: number;
@@ -135,21 +137,34 @@ export class StandardSearchRepository {
   }
 
   async search(
-      request: StandardSearchRequest,
-          signal?: AbortSignal,
-              japaneseMatches: ReadonlyMap<string, readonly string[]> = new Map(),
-      allowJapaneseFallback = true,
+    request: StandardSearchRequest,
+    signal?: AbortSignal,
+    japaneseMatches: ReadonlyMap<string, readonly string[]> = new Map(),
+    execution?: { ast?: QueryNode; diagnostics?: SearchDiagnosticsCollector },
+    allowJapaneseFallback = true,
   ): Promise<StandardSearchResult> {
     if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
     if (signal?.aborted) throw new SearchCancelledError();
     const { limit, offset } = validateRequest(request, this.config);
     let ast: QueryNode;
-    try { ast = parseSearchQuery(request.query); }
-    catch (cause) {
-      if (cause instanceof SearchQueryValidationError) throw cause;
-      throw new SearchQueryValidationError("Search query is invalid.", { cause });
+    if (execution?.ast) {
+      ast = execution.ast;
+    } else {
+      try { ast = parseSearchQuery(request.query); }
+      catch (cause) {
+        if (cause instanceof SearchQueryValidationError) throw cause;
+        throw new SearchQueryValidationError("Search query is invalid.", { cause });
+      }
     }
-    const compiled = compileQuery(ast, japaneseMatches);
+    const compileStarted = execution?.diagnostics ? performance.now() : 0;
+    let compiled: ReturnType<typeof compileQuery>;
+    try {
+      compiled = compileQuery(ast, japaneseMatches);
+      execution?.diagnostics?.stage("compile", "success", compileStarted);
+    } catch (error) {
+      execution?.diagnostics?.failStage("compile", safeDiagnosticCode(error), compileStarted);
+      throw error;
+    }
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
     const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
@@ -161,35 +176,43 @@ export class StandardSearchRepository {
     const offsetClause = request.afterId === undefined ? "OFFSET ?" : "";
     if (request.afterId === undefined) params.push(offset);
 
-    try {
-      const rows = this.statement(`
+    const sql = `
         SELECT si.id, si.file_path, si.file_name, si.reviewed, si.ocr_text
         FROM source_images AS si
         WHERE ${clauses.join(" AND ")}
         ORDER BY si.id ASC
         LIMIT ? ${offsetClause}
-      `).all(...params) as Array<{
-        id: number; file_path: string | null; file_name: string | null;
-        reviewed: number | null; ocr_text: string | null;
-      }>;
-      const hasMore = rows.length > limit;
-      const pageRows = hasMore ? rows.slice(0, limit) : rows;
-      const results: OcrSearchHit[] = pageRows.map(row => ({
-        id: row.id, label: row.file_path, fileName: row.file_name,
-        reviewed: row.reviewed, snippet: makeSnippet(row.ocr_text, terms, this.config.snippetLength),
-      }));
-      return {
-        results, returned: results.length, offset, limit,
-        nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
-      };
+      `;
+    const databaseStarted = execution?.diagnostics ? performance.now() : 0;
+    execution?.diagnostics?.setSql(sql, params);
+    let rows: Array<{
+      id: number; file_path: string | null; file_name: string | null;
+      reviewed: number | null; ocr_text: string | null;
+    }>;
+    try {
+      rows = this.statement(sql).all(...params) as typeof rows;
+      execution?.diagnostics?.stage("database", "success", databaseStarted);
     } catch (cause) {
+      execution?.diagnostics?.failStage("database", safeDiagnosticCode(cause), databaseStarted);
       // If the optional attached Japanese index becomes unavailable after
       // tokenization, retry the same AST against the standard index alone.
       if (japaneseMatches.size > 0 && allowJapaneseFallback) {
-        return this.search(request, signal, new Map(), false);
+        execution?.diagnostics?.setMode("standard-only");
+        return this.search(request, signal, new Map(), execution, false);
       }
       throw new SearchQueryError("Search could not be completed.", { cause });
     }
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const results: OcrSearchHit[] = pageRows.map(row => ({
+      id: row.id, label: row.file_path, fileName: row.file_name,
+      reviewed: row.reviewed, snippet: makeSnippet(row.ocr_text, terms, this.config.snippetLength),
+    }));
+    execution?.diagnostics?.setCounts({ returned: results.length });
+    return {
+      results, returned: results.length, offset, limit,
+      nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
+    };
   }
 
   close(): void {
