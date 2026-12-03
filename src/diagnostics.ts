@@ -54,7 +54,7 @@ export function validateDiagnosticsRequest(value: unknown): SearchDiagnosticsReq
   }
   if (typeof request.requestId !== "string" ||
       request.requestId.length < 1 || request.requestId.length > 128 ||
-      !/^[\\x21-\\x7e]+$/.test(request.requestId)) {
+      !/^[\x21-\x7e]{1,128}$/.test(request.requestId)) {
     throw new TypeError("Search diagnostics requestId must contain 1 to 128 visible ASCII characters.");
   }
   return { level: request.level, requestId: request.requestId };
