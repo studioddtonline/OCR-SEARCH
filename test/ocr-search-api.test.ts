@@ -386,3 +386,23 @@ test("phrase-required Japanese failure is reported without standard-only misclas
     database.close();
   }
 });
+
+
+test("diagnostics attachment failure never replaces the original error", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  const original = Object.freeze(new Error("original failure"));
+  try {
+    const internals = search as unknown as { standard: { search: (...args: any[]) => Promise<never> } };
+    internals.standard.search = async () => { throw original; };
+    await assert.rejects(
+      search.search({ query: "sample" }, undefined, {
+        diagnostics: { level: "summary", requestId: "frozen-error" },
+      }),
+      error => error === original,
+    );
+  } finally {
+    search.close();
+    database.close();
+  }
+});
