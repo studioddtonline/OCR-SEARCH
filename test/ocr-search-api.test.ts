@@ -426,3 +426,35 @@ test("diagnostics request IDs reject empty, oversized, and non-visible identifie
     database.close();
   }
 });
+
+
+test("diagnostics count each Boolean AST node exactly once", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    const result = await search.search({
+      query: {
+        type: "and",
+        nodes: [
+          { type: "term", value: "sample" },
+          {
+            type: "or",
+            nodes: [
+              { type: "term", value: "alpha" },
+              { type: "not", node: { type: "term", value: "beta" } },
+            ],
+          },
+        ],
+      },
+      limit: 10,
+    }, undefined, {
+      diagnostics: { level: "summary", requestId: "ast-node-counts" },
+    });
+    assert.equal(result.diagnostics?.counts.astNodes, 6);
+    assert.equal(result.diagnostics?.counts.terms, 3);
+    assert.equal(result.diagnostics?.counts.phraseTerms, 0);
+  } finally {
+    search.close();
+    database.close();
+  }
+});
