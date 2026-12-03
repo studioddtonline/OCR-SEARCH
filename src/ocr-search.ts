@@ -157,6 +157,7 @@ export class OcrSearch {
         const tokenizeStarted = performance.now();
         try {
           japaneseMatches = new Map();
+          let tokenCount = 0;
           for (const term of terms) {
             if (signal?.aborted) throw new SearchCancelledError();
             const tokens = await this.japanese.tokenize(term, signal);
@@ -164,8 +165,8 @@ export class OcrSearch {
               throw new SearchQueryValidationError("The Japanese tokenizer produced no searchable tokens for a query term.");
             }
             if (tokens.length > 0) japaneseMatches.set(term, tokens);
-            diagnostics?.setCounts({ tokens: (diagnostics ? (diagnostics as any).__tokenCount ?? 0 : 0) + tokens.length });
-            if (diagnostics) (diagnostics as any).__tokenCount = ((diagnostics as any).__tokenCount ?? 0) + tokens.length;
+            tokenCount += tokens.length;
+            diagnostics?.setCounts({ tokens: tokenCount });
           }
           diagnostics?.stage("tokenize", "success", tokenizeStarted);
         } catch (error) {
@@ -177,7 +178,7 @@ export class OcrSearch {
       }
       const usedJapanese = !!japaneseMatches && japaneseMatches.size > 0;
       diagnostics?.setMode(usedJapanese ? "standard+japanese" : "standard-only");
-      if (diagnostics && !this.japaneseEnabled) diagnostics.stage("tokenize", "skipped", diagnostics.startedAt);
+      if (diagnostics && !this.japaneseEnabled) diagnostics.skipStage("tokenize");
       const result = await this.standard.search(request, signal, japaneseMatches, { ast, diagnostics });
       if (diagnostics) {
         try { return { ...result, diagnostics: diagnostics.snapshot("success") }; }
