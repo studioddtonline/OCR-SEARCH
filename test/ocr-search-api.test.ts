@@ -252,3 +252,126 @@ test("package root exports the unified search types", () => {
   options.database.close();
   assert.equal(result.returned, 0);
 });
+
+
+test("diagnostics are opt-in and do not change search result semantics", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    const ordinary = await search.search({ query: "sample", limit: 10 });
+    assert.equal("diagnostics" in ordinary, false);
+    const traced = await search.search({ query: "sample", limit: 10 }, undefined, {
+      diagnostics: { level: "summary", requestId: "semantics-1" },
+    });
+    const { diagnostics, ...plain } = traced;
+    assert.deepEqual(plain, ordinary);
+    assert.equal(diagnostics?.requestId, "semantics-1");
+    assert.equal(diagnostics?.outcome, "success");
+    assert.equal(diagnostics?.mode, "standard-only");
+    assert.equal(diagnostics?.stages.parse.outcome, "success");
+    assert.equal(diagnostics?.stages.tokenize.outcome, "skipped");
+    assert.equal(diagnostics?.counts.returned, ordinary.returned);
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("concurrent diagnostics remain isolated by request", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    const [left, right] = await Promise.all([
+      search.search({ query: "alpha", label: "private-label-a", limit: 5 }, undefined, {
+        diagnostics: { level: "detail", requestId: "concurrent-A" },
+      }),
+      search.search({ query: "beta", limit: 7 }, undefined, {
+        diagnostics: { level: "detail", requestId: "concurrent-B" },
+      }),
+    ]);
+    assert.equal(left.diagnostics?.requestId, "concurrent-A");
+    assert.equal(right.diagnostics?.requestId, "concurrent-B");
+    assert.equal(left.diagnostics?.counts.returned, left.returned);
+    assert.equal(right.diagnostics?.counts.returned, right.returned);
+    assert.match(left.diagnostics?.detail?.sqlTemplate ?? "", /si\.file_path = \?/);
+    assert.doesNotMatch(right.diagnostics?.detail?.sqlTemplate ?? "", /si\.file_path = \?/);
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("summary and detail diagnostics redact search values, OCR text, and bind values", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  const secretQuery = "unique-private-search-term";
+  const secretLabel = "private-local-path-label";
+  try {
+    const summary = await search.search({ query: secretQuery, label: secretLabel }, undefined, {
+      diagnostics: { level: "summary", requestId: "redaction-summary" },
+    });
+    const detail = await search.search({ query: secretQuery, label: secretLabel }, undefined, {
+      diagnostics: { level: "detail", requestId: "redaction-detail" },
+    });
+    const summaryJson = JSON.stringify(summary.diagnostics);
+    const detailJson = JSON.stringify(detail.diagnostics);
+    for (const secret of [secretQuery, secretLabel, "OCR", "snippet"]) {
+      assert.equal(summaryJson.includes(secret), false);
+      assert.equal(detailJson.includes(secret), false);
+    }
+    assert.equal(summary.diagnostics?.detail, undefined);
+    assert.ok(detail.diagnostics?.detail?.sqlTemplate?.includes("?"));
+    assert.ok(detail.diagnostics?.detail?.bindParameters?.length);
+    assert.equal(detailJson.includes(secretQuery), false);
+    assert.equal(detailJson.includes(secretLabel), false);
+    assert.equal(detail.diagnostics?.detail?.bindParameters?.some(parameter => "value" in parameter), false);
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("diagnostics on errors preserve the original error type and code", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    await assert.rejects(
+      search.search({ query: "" }, undefined, {
+        diagnostics: { level: "summary", requestId: "error-preservation" },
+      }),
+      error => {
+        assert.equal(error.code, "SEARCH_QUERY_VALIDATION");
+        assert.equal(error.retryable, false);
+        assert.equal(error.diagnostics?.requestId, "error-preservation");
+        assert.equal(error.diagnostics?.outcome, "error");
+        assert.equal(error.diagnostics?.stages.parse.outcome, "error");
+        return true;
+      },
+    );
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("phrase-required Japanese failure is reported without standard-only misclassification", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    await assert.rejects(
+      search.search({ query: { type: "term", value: "猫 犬", match: "phrase" } }, undefined, {
+        diagnostics: { level: "summary", requestId: "required-japanese-failure" },
+      }),
+      error => {
+        assert.equal(error.code, "SEARCH_UNAVAILABLE");
+        assert.equal(error.diagnostics?.outcome, "error");
+        assert.equal(error.diagnostics?.mode, "unknown");
+        assert.equal(error.diagnostics?.stages.tokenize.outcome, "error");
+        return true;
+      },
+    );
+  } finally {
+    search.close();
+    database.close();
+  }
+});
