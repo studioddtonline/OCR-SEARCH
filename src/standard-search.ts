@@ -155,9 +155,15 @@ export class StandardSearchRepository {
         throw new SearchQueryValidationError("Search query is invalid.", { cause });
       }
     }
-    const compileStarted = performance.now();
-    const compiled = compileQuery(ast, japaneseMatches);
-    execution?.diagnostics?.stage("compile", "success", compileStarted);
+    const compileStarted = execution?.diagnostics ? performance.now() : 0;
+    let compiled;
+    try {
+      compiled = compileQuery(ast, japaneseMatches);
+      execution?.diagnostics?.stage("compile", "success", compileStarted);
+    } catch (error) {
+      execution?.diagnostics?.failStage("compile", safeDiagnosticCode(error), compileStarted);
+      throw error;
+    }
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
     const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
@@ -176,25 +182,15 @@ export class StandardSearchRepository {
         ORDER BY si.id ASC
         LIMIT ? ${offsetClause}
       `;
-    const databaseStarted = performance.now();
+    const databaseStarted = execution?.diagnostics ? performance.now() : 0;
     execution?.diagnostics?.setSql(sql, params);
+    let rows: Array<{
+      id: number; file_path: string | null; file_name: string | null;
+      reviewed: number | null; ocr_text: string | null;
+    }>;
     try {
-      const rows = this.statement(sql).all(...params) as Array<{
-        id: number; file_path: string | null; file_name: string | null;
-        reviewed: number | null; ocr_text: string | null;
-      }>;
-      const hasMore = rows.length > limit;
-      const pageRows = hasMore ? rows.slice(0, limit) : rows;
-      const results: OcrSearchHit[] = pageRows.map(row => ({
-        id: row.id, label: row.file_path, fileName: row.file_name,
-        reviewed: row.reviewed, snippet: makeSnippet(row.ocr_text, terms, this.config.snippetLength),
-      }));
+      rows = this.statement(sql).all(...params) as typeof rows;
       execution?.diagnostics?.stage("database", "success", databaseStarted);
-      execution?.diagnostics?.setCounts({ returned: results.length });
-      return {
-        results, returned: results.length, offset, limit,
-        nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
-      };
     } catch (cause) {
       execution?.diagnostics?.failStage("database", safeDiagnosticCode(cause), databaseStarted);
       // If the optional attached Japanese index becomes unavailable after
@@ -202,6 +198,17 @@ export class StandardSearchRepository {
       if (japaneseMatches.size > 0) return this.search(request, signal, new Map(), execution);
       throw new SearchQueryError("Search could not be completed.", { cause });
     }
+    const hasMore = rows.length > limit;
+    const pageRows = hasMore ? rows.slice(0, limit) : rows;
+    const results: OcrSearchHit[] = pageRows.map(row => ({
+      id: row.id, label: row.file_path, fileName: row.file_name,
+      reviewed: row.reviewed, snippet: makeSnippet(row.ocr_text, terms, this.config.snippetLength),
+    }));
+    execution?.diagnostics?.setCounts({ returned: results.length });
+    return {
+      results, returned: results.length, offset, limit,
+      nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
+    };
   }
 
   close(): void {
