@@ -4,6 +4,7 @@ import { extractPositiveTerms, parseSearchQuery, SearchQueryValidationError, typ
 import { compileQuery } from "./query-compiler.js";
 import { reviewedSqlPredicate } from "./reviewed.js";
 import type { OcrSearchHit } from "./types.js";
+import { SearchDiagnosticsCollector, safeDiagnosticCode } from "./diagnostics.js";
 
 export interface StandardSearchRequest {
   query: unknown;
@@ -135,20 +136,27 @@ export class StandardSearchRepository {
   }
 
   async search(
-      request: StandardSearchRequest,
-          signal?: AbortSignal,
-              japaneseMatches: ReadonlyMap<string, readonly string[]> = new Map(),
-                ): Promise<StandardSearchResult> {
+    request: StandardSearchRequest,
+    signal?: AbortSignal,
+    japaneseMatches: ReadonlyMap<string, readonly string[]> = new Map(),
+    execution?: { ast?: QueryNode; diagnostics?: SearchDiagnosticsCollector },
+  ): Promise<StandardSearchResult> {
     if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
     if (signal?.aborted) throw new SearchCancelledError();
     const { limit, offset } = validateRequest(request, this.config);
     let ast: QueryNode;
-    try { ast = parseSearchQuery(request.query); }
-    catch (cause) {
-      if (cause instanceof SearchQueryValidationError) throw cause;
-      throw new SearchQueryValidationError("Search query is invalid.", { cause });
+    if (execution?.ast) {
+      ast = execution.ast;
+    } else {
+      try { ast = parseSearchQuery(request.query); }
+      catch (cause) {
+        if (cause instanceof SearchQueryValidationError) throw cause;
+        throw new SearchQueryValidationError("Search query is invalid.", { cause });
+      }
     }
+    const compileStarted = performance.now();
     const compiled = compileQuery(ast, japaneseMatches);
+    execution?.diagnostics?.stage("compile", "success", compileStarted);
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
     const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
@@ -160,14 +168,17 @@ export class StandardSearchRepository {
     const offsetClause = request.afterId === undefined ? "OFFSET ?" : "";
     if (request.afterId === undefined) params.push(offset);
 
-    try {
-      const rows = this.statement(`
+    const sql = `
         SELECT si.id, si.file_path, si.file_name, si.reviewed, si.ocr_text
         FROM source_images AS si
         WHERE ${clauses.join(" AND ")}
         ORDER BY si.id ASC
         LIMIT ? ${offsetClause}
-      `).all(...params) as Array<{
+      `;
+    const databaseStarted = performance.now();
+    execution?.diagnostics?.setSql(sql, params);
+    try {
+      const rows = this.statement(sql).all(...params) as Array<{
         id: number; file_path: string | null; file_name: string | null;
         reviewed: number | null; ocr_text: string | null;
       }>;
@@ -177,14 +188,17 @@ export class StandardSearchRepository {
         id: row.id, label: row.file_path, fileName: row.file_name,
         reviewed: row.reviewed, snippet: makeSnippet(row.ocr_text, terms, this.config.snippetLength),
       }));
+      execution?.diagnostics?.stage("database", "success", databaseStarted);
+      execution?.diagnostics?.setCounts({ returned: results.length });
       return {
         results, returned: results.length, offset, limit,
         nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
       };
     } catch (cause) {
+      execution?.diagnostics?.failStage("database", safeDiagnosticCode(cause), databaseStarted);
       // If the optional attached Japanese index becomes unavailable after
       // tokenization, retry the same AST against the standard index alone.
-      if (japaneseMatches.size > 0) return this.search(request, signal, new Map());
+      if (japaneseMatches.size > 0) return this.search(request, signal, new Map(), execution);
       throw new SearchQueryError("Search could not be completed.", { cause });
     }
   }
