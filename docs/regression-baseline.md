@@ -1,14 +1,14 @@
 # OCR-MCP-SERVER 検索回帰テスト基準
 
-- 状態: baseline inventory / extraction preparation
+- 文書種別: 固定された歴史的 baseline inventory
 - 基準リポジトリ: `studioddtonline/OCR-MCP-SERVER`
 - 基準ブランチ: `main`
 - 基準 commit: `d9f23b0a7870ea267670bcf27208942172e27563`
-- 目的: OCR-SEARCH 抽出前後の検索 semantics を比較するため、現行テストと fixture の出所・責務を固定する。
+- 目的: OCR-SEARCH 抽出前の検索 semantics、テスト、fixture の出所を記録し、抽出前後比較の基準を固定する。
 
-実行可能なテストの配置・実装順序・完了条件は [regression-test-matrix.md](./regression-test-matrix.md) を参照。
+**この文書は抽出元の履歴資料であり、OCR-SEARCH の現在の実装状況・公開 API・テスト完了状況を示すものではない。** 抽出後に追加された機能や現在のテスト実装・CI状況は [regression-test-matrix.md](./regression-test-matrix.md) を参照する。
 
-この文書は現行テストの棚卸しであり、OCR-SEARCH 側への移植やテスト実行が完了したことを示すものではない。抽出時には上記 commit を不変の比較基準とし、main の後続変更を暗黙に取り込まない。
+以下の記述にある「現行」は、特に断りがない限り、上記の固定 commit 時点の OCR-MCP-SERVER を指す。後続の main 変更を baseline に取り込まない。
 
 ## 1. 基準テストファイル
 
