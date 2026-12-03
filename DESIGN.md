@@ -11,6 +11,11 @@ The unified AST search API supersedes the separate standard/Japanese query APIs 
 - A term may opt into `match: "phrase"`. Phrase terms use only the Japanese FTS5 index with an ordered adjacent token phrase; they require Japanese search even when the instance otherwise uses optional mode. No standard-only fallback is permitted for a phrase term.
 - Unified results use live source fields and deterministic `id ASC` ordering; Japanese BM25 scores are not mixed with standard results.
 
+- Diagnostics are opt-in per call through a separate third `SearchExecutionOptions` argument; existing `search(request, signal?)` calls remain compatible.
+- Each request owns its diagnostics collector. Summary omits query/AST/token/OCR/path/SQL/bind values; detail adds only parameterized SQL and bind metadata, never values.
+- Diagnostics capture parse, tokenize, compile, and database timings/counts; error diagnostics are best-effort and preserve the original error. No automatic `EXPLAIN QUERY PLAN` is performed.
+
+
 The sections below contain the historical design context and test rationale. Where they describe `searchJapanese()`, the `search-japanese` CLI command, separate result schemas, candidate-ID hydration, or BM25 ranking, those details are superseded by the v0.5.0 architecture above.
 
 ---

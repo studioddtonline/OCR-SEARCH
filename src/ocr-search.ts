@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { SearchQueryValidationError } from "./query.js";
 import { extractAllTerms, extractPhraseTerms, parseSearchQuery } from "./query.js";
 import { SearchCancelledError, SearchUnavailableError } from "./errors.js";
+import { SearchDiagnosticsCollector, safeDiagnosticCode, validateDiagnosticsRequest, type SearchExecutionOptions } from "./diagnostics.js";
 import { StandardSearchRepository, type StandardSearchOptions, type StandardSearchRequest, type StandardSearchResult } from "./standard-search.js";
 import { assertSearchDatabaseCompatible } from "./testing.js";
 import { JapaneseSearchRepository, type JapaneseSearchOptions, type JapaneseSearchStatus } from "./japanese/repository.js";
@@ -112,44 +113,86 @@ export class OcrSearch {
     return this.japanese.ready(signal);
   }
 
-  async search(request: StandardSearchRequest, signal?: AbortSignal): Promise<StandardSearchResult> {
-    if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
-    if (signal?.aborted) throw new SearchCancelledError();
-
-    const ast = parseSearchQuery(request?.query);
-    const terms = [...new Set(extractAllTerms(ast))];
-    const phraseTerms = new Set(extractPhraseTerms(ast));
-    const requiresJapanese = this.japaneseRequired || phraseTerms.size > 0;
-    if (requiresJapanese && (!this.japaneseEnabled || !this.japanese)) {
-      throw new SearchUnavailableError("This query requires an available Japanese search index and tokenizer.", {
-        retryable: true,
-      });
-    }
-
-    let japaneseMatches: Map<string, readonly string[]> | undefined;
-    if (this.japaneseEnabled && this.japanese) {
+  async search(request: StandardSearchRequest, signal?: AbortSignal, execution?: SearchExecutionOptions): Promise<StandardSearchResult> {
+    const diagnosticsRequest = execution?.diagnostics === undefined ? undefined : validateDiagnosticsRequest(execution.diagnostics);
+    const diagnostics = diagnosticsRequest ? new SearchDiagnosticsCollector(diagnosticsRequest) : undefined;
+    const attachErrorDiagnostics = (error: unknown): void => {
+      if (!diagnostics) return;
       try {
-        japaneseMatches = new Map();
-        // The AST is bounded to 32 nodes. Sequential tokenization keeps the
-        // Worker queue bounded and avoids loading multiple language models.
-        for (const term of terms) {
-          if (signal?.aborted) throw new SearchCancelledError();
-          const tokens = await this.japanese.tokenize(term, signal);
-          if (tokens.length === 0 && (this.japaneseRequired || phraseTerms.has(term))) {
-            throw new SearchQueryValidationError("The Japanese tokenizer produced no searchable tokens for a query term.");
-          }
-          if (tokens.length > 0) japaneseMatches.set(term, tokens);
+        if (error && typeof error === "object") {
+          const snapshot = diagnostics.snapshot("error");
+          Object.defineProperty(error, "diagnostics", { value: snapshot, configurable: true, enumerable: true });
         }
-      } catch (error) {
-        if (error instanceof SearchCancelledError || signal?.aborted) throw error;
-        if (requiresJapanese) throw error;
-        // In optional mode, a broken or unavailable Worker must not disable
-        // ordinary OCR search. Required mode deliberately never reaches fallback.
-        japaneseMatches = undefined;
-      }
-    }
+      } catch { /* Diagnostics must never replace the original search error. */ }
+    };
+    try {
+      if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
+      if (signal?.aborted) throw new SearchCancelledError();
 
-    return this.standard.search(request, signal, japaneseMatches);
+      const parseStarted = diagnostics ? performance.now() : 0;
+      let ast: ReturnType<typeof parseSearchQuery>;
+      try { ast = parseSearchQuery(request?.query); }
+      catch (error) {
+        diagnostics?.failStage("parse", safeDiagnosticCode(error), parseStarted);
+        throw error;
+      }
+      const walk = (node: typeof ast): { nodes: number; terms: number; phrases: number } => {
+        if (node.type === "term") return { nodes: 1, terms: 1, phrases: node.match === "phrase" ? 1 : 0 };
+        if (node.type === "not") { const child = walk(node.node); return { nodes: child.nodes + 1, terms: child.terms, phrases: child.phrases }; }
+        return node.nodes.reduce((sum, child) => { const item = walk(child); return { nodes: sum.nodes + item.nodes, terms: sum.terms + item.terms, phrases: sum.phrases + item.phrases }; }, { nodes: 1, terms: 0, phrases: 0 });
+      };
+      const terms = [...new Set(extractAllTerms(ast))];
+      const phraseTerms = new Set(extractPhraseTerms(ast));
+      const requiresJapanese = this.japaneseRequired || phraseTerms.size > 0;
+      if (diagnostics) {
+        const astCounts = walk(ast);
+        diagnostics.setCounts({ astNodes: astCounts.nodes, terms: astCounts.terms, phraseTerms: astCounts.phrases });
+      }
+      diagnostics?.stage("parse", "success", parseStarted);
+      if (requiresJapanese && (!this.japaneseEnabled || !this.japanese)) {
+        diagnostics?.failStage("tokenize", "SEARCH_UNAVAILABLE");
+        throw new SearchUnavailableError("This query requires an available Japanese search index and tokenizer.", { retryable: true });
+      }
+
+      let japaneseMatches: Map<string, readonly string[]> | undefined;
+      if (this.japaneseEnabled && this.japanese) {
+        const tokenizeStarted = diagnostics ? performance.now() : 0;
+        try {
+          japaneseMatches = new Map();
+          let tokenCount = 0;
+          for (const term of terms) {
+            if (signal?.aborted) throw new SearchCancelledError();
+            const tokens = await this.japanese.tokenize(term, signal);
+            if (tokens.length === 0 && (this.japaneseRequired || phraseTerms.has(term))) {
+              throw new SearchQueryValidationError("The Japanese tokenizer produced no searchable tokens for a query term.");
+            }
+            if (tokens.length > 0) japaneseMatches.set(term, tokens);
+            if (diagnostics) {
+              tokenCount += tokens.length;
+              diagnostics.setCounts({ tokens: tokenCount });
+            }
+          }
+          diagnostics?.stage("tokenize", "success", tokenizeStarted);
+        } catch (error) {
+          diagnostics?.failStage("tokenize", safeDiagnosticCode(error), tokenizeStarted);
+          if (error instanceof SearchCancelledError || signal?.aborted) throw error;
+          if (requiresJapanese) throw error;
+          japaneseMatches = undefined;
+        }
+      }
+      const usedJapanese = !!japaneseMatches && japaneseMatches.size > 0;
+      diagnostics?.setMode(usedJapanese ? "standard+japanese" : "standard-only");
+      if (diagnostics && !this.japaneseEnabled) diagnostics.skipStage("tokenize");
+      const result = await this.standard.search(request, signal, japaneseMatches, { ast, diagnostics });
+      if (diagnostics) {
+        try { return { ...result, diagnostics: diagnostics.snapshot("success") }; }
+        catch { return result; }
+      }
+      return result;
+    } catch (error) {
+      attachErrorDiagnostics(error);
+      throw error;
+    }
   }
 
   close(): void {

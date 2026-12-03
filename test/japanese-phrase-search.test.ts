@@ -67,7 +67,7 @@ test("phrase terms match ordered adjacent Vaporetto tokens and require Japanese 
     }
     queryTokens = searchableTokens(tokenize.get("猫 犬")?.tokens);
     assert.deepEqual(queryTokens, ["猫", "犬"]);
-    for (const row of indexDb.prepare("SELECT doc, term FROM japanese_vocab ORDER BY doc, "offset"").all() as Array<{ doc: number; term: string }>) {
+    for (const row of indexDb.prepare('SELECT doc, term FROM japanese_vocab ORDER BY doc, "offset"').all() as Array<{ doc: number; term: string }>) {
       const existing = ftsTokensById.get(row.doc) ?? [];
       existing.push(row.term);
       ftsTokensById.set(row.doc, existing);

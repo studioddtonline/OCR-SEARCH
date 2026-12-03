@@ -19,6 +19,7 @@ Notable changes to OCR-SEARCH are recorded here. Versions are released from the 
 - The Japanese Worker now performs Vaporetto tokenization only. The source database attaches the optional Japanese FTS index read-only and evaluates all terms and Boolean operators in SQLite.
 - Missing or unavailable optional Japanese index/Worker components fall back to standard search without preventing the standard search API from starting or returning results.
 - Release workflow now uses Node.js 24.x, matching the package engine and CI support matrix.
+- Added opt-in request-scoped search diagnostics (`off` by default; `summary` / `detail` per execution), with stage timings, safe counts, request ID propagation, SQL template and bind metadata redaction, and best-effort error snapshots.
 
 ### Changed
 
