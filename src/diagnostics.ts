@@ -72,8 +72,7 @@ export class SearchDiagnosticsCollector {
   };
   private mode: Mode = "unknown";
   private sqlTemplate: string | null = null;
-  private bindParameters: SearchDiagnostics["detail"] extends infer D
-    ? D extends { bindParameters: infer B } ? B : never : never = null;
+  private bindParameters: NonNullable<SearchDiagnostics["detail"]>["bindParameters"] | null = null;
 
   constructor(request: SearchDiagnosticsRequest) { this.request = request; }
   setMode(mode: Mode): void { this.mode = mode; }
