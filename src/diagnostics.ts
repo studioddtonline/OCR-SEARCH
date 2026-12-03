@@ -85,6 +85,7 @@ export class SearchDiagnosticsCollector {
       ...(code ? { code } : {}),
     };
   }
+  skipStage(name: StageName): void { this.stages[name] = skipped(); }
   failStage(name: StageName, code: string, startedAt = performance.now()): void {
     this.stages[name] = { outcome: "error", durationMs: Math.max(0, performance.now() - startedAt), code };
   }
