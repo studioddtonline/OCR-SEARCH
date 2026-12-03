@@ -141,7 +141,7 @@ export class OcrSearch {
       }
     }
 
-    return this.standard.search(request, signal, japaneseMatches);
+    return this.standard.search(request, signal, japaneseMatches, !this.japaneseRequired);
   }
 
   close(): void {
