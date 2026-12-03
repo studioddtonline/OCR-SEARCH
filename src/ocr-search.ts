@@ -130,7 +130,7 @@ export class OcrSearch {
       if (signal?.aborted) throw new SearchCancelledError();
 
       const parseStarted = diagnostics ? performance.now() : 0;
-      let ast;
+      let ast: ReturnType<typeof parseSearchQuery>;
       try { ast = parseSearchQuery(request?.query); }
       catch (error) {
         diagnostics?.failStage("parse", safeDiagnosticCode(error), parseStarted);
