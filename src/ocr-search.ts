@@ -183,7 +183,7 @@ export class OcrSearch {
       const usedJapanese = !!japaneseMatches && japaneseMatches.size > 0;
       diagnostics?.setMode(usedJapanese ? "standard+japanese" : "standard-only");
       if (diagnostics && !this.japaneseEnabled) diagnostics.skipStage("tokenize");
-      const result = await this.standard.search(request, signal, japaneseMatches, { ast, diagnostics });
+      const result = await this.standard.search(request, signal, japaneseMatches, { ast, diagnostics }, !requiresJapanese);
       if (diagnostics) {
         try { return { ...result, diagnostics: diagnostics.snapshot("success") }; }
         catch { return result; }
