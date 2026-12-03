@@ -129,7 +129,7 @@ export class OcrSearch {
       if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
       if (signal?.aborted) throw new SearchCancelledError();
 
-      const parseStarted = performance.now();
+      const parseStarted = diagnostics ? performance.now() : 0;
       let ast;
       try { ast = parseSearchQuery(request?.query); }
       catch (error) {
@@ -141,11 +141,13 @@ export class OcrSearch {
         if (node.type === "not") { const child = walk(node.node); return { nodes: child.nodes + 1, terms: child.terms, phrases: child.phrases }; }
         return node.nodes.reduce((sum, child) => { const item = walk(child); return { nodes: sum.nodes + item.nodes + 1, terms: sum.terms + item.terms, phrases: sum.phrases + item.phrases }; }, { nodes: 0, terms: 0, phrases: 0 });
       };
-      const astCounts = walk(ast);
       const terms = [...new Set(extractAllTerms(ast))];
       const phraseTerms = new Set(extractPhraseTerms(ast));
       const requiresJapanese = this.japaneseRequired || phraseTerms.size > 0;
-      diagnostics?.setCounts({ astNodes: astCounts.nodes, terms: astCounts.terms, phraseTerms: astCounts.phrases });
+      if (diagnostics) {
+        const astCounts = walk(ast);
+        diagnostics.setCounts({ astNodes: astCounts.nodes, terms: astCounts.terms, phraseTerms: astCounts.phrases });
+      }
       diagnostics?.stage("parse", "success", parseStarted);
       if (requiresJapanese && (!this.japaneseEnabled || !this.japanese)) {
         diagnostics?.failStage("tokenize", "SEARCH_UNAVAILABLE");
@@ -154,7 +156,7 @@ export class OcrSearch {
 
       let japaneseMatches: Map<string, readonly string[]> | undefined;
       if (this.japaneseEnabled && this.japanese) {
-        const tokenizeStarted = performance.now();
+        const tokenizeStarted = diagnostics ? performance.now() : 0;
         try {
           japaneseMatches = new Map();
           let tokenCount = 0;
@@ -165,8 +167,10 @@ export class OcrSearch {
               throw new SearchQueryValidationError("The Japanese tokenizer produced no searchable tokens for a query term.");
             }
             if (tokens.length > 0) japaneseMatches.set(term, tokens);
-            tokenCount += tokens.length;
-            diagnostics?.setCounts({ tokens: tokenCount });
+            if (diagnostics) {
+              tokenCount += tokens.length;
+              diagnostics.setCounts({ tokens: tokenCount });
+            }
           }
           diagnostics?.stage("tokenize", "success", tokenizeStarted);
         } catch (error) {
