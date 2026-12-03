@@ -1,4 +1,4 @@
-import type { SearchOptions, SearchRequest, SearchResult } from "../src/index.js";
+import type { SearchExecutionOptions, SearchOptions, SearchRequest, SearchResult } from "../src/index.js";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -262,6 +262,8 @@ test("package root exports the unified search types", () => {
   assert.ok(options.database);
   options.database.close();
   assert.equal(result.returned, 0);
+  const execution: SearchExecutionOptions = { diagnostics: { level: "detail", requestId: "type-check-1" } };
+  assert.equal(execution.diagnostics?.level, "detail");
 });
 
 
@@ -401,6 +403,24 @@ test("diagnostics attachment failure never replaces the original error", async (
       }),
       error => error === original,
     );
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("diagnostics request IDs reject empty, oversized, and non-visible identifiers", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    for (const requestId of ["", "bad id", "line\nbreak", "x".repeat(129)]) {
+      await assert.rejects(
+        search.search({ query: "sample" }, undefined, {
+          diagnostics: { level: "summary", requestId },
+        }),
+        TypeError,
+      );
+    }
   } finally {
     search.close();
     database.close();
