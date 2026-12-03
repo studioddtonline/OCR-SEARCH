@@ -1,6 +1,6 @@
-import type { SearchOptions, SearchRequest, SearchResult } from "../src/index.js";
+import type { SearchExecutionOptions, SearchOptions, SearchRequest, SearchResult } from "../src/index.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createStandardSearchFixture } from "./support/standard-search-fixture.mjs";
 import { createJapaneseSearchFixtureIndex } from "./support/japanese-search-fixture.mjs";
 import { OcrSearch } from "../src/ocr-search.js";
-import { SearchUnavailableError } from "../src/errors.js";
+import { OcrSearchError, SearchUnavailableError } from "../src/errors.js";
 import { isReviewed } from "../src/reviewed.js";
 
 test("isReviewed follows the shared nullable reviewed contract", () => {
@@ -70,6 +70,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
   try {
     assert.equal(search.japaneseEnabled, true);
     await search.ready();
+    assert.equal(search.getJapaneseStatus()?.state, "ready");
     const result = await search.search({
       query: { type: "term", value: fixture.query },
       label: "テスト書籍",
@@ -132,12 +133,92 @@ test("Japanese index is optional and standard search remains available when it i
   const search = new OcrSearch({ database });
   try {
     assert.equal(search.japaneseEnabled, false);
+    assert.equal(search.getJapaneseStatus(), null);
     await assert.rejects(search.ready(), SearchUnavailableError);
     const result = await search.search({ query: "sample", limit: 10 });
     assert.equal(result.returned, result.results.length);
   } finally {
     search.close();
     database.close();
+  }
+});
+
+test("required Japanese mode rejects missing index and extension during construction", () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  try {
+    assert.throws(
+      () => new OcrSearch({
+        database,
+        japanese: {
+          indexPath: "/path/that/does/not/exist/japanese.sqlite",
+          extensionPath: "/path/that/does/not/exist/libsqlite_vaporetto.so",
+          busyTimeoutMs: 500,
+          required: true,
+        },
+      }),
+      SearchUnavailableError,
+    );
+  } finally {
+    database.close();
+  }
+});
+
+test("required Japanese mode never falls back after Worker startup failure", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "ocr-search-required-japanese-"));
+  const indexPath = join(directory, "japanese.sqlite");
+  const extensionPath = join(directory, "invalid-extension.so");
+  const indexDb = new DatabaseSync(indexPath);
+  indexDb.exec(`
+    CREATE TABLE japanese_search_meta (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      schema_version INTEGER NOT NULL,
+      tokenizer TEXT NOT NULL,
+      indexed_at TEXT NOT NULL,
+      source_record_count INTEGER NOT NULL,
+      source_max_id INTEGER NOT NULL
+    );
+    INSERT INTO japanese_search_meta VALUES (1, 2, 'vaporetto-pretokenized-unicode61', '2026-01-01T00:00:00.000Z', 1, 1);
+    CREATE TABLE japanese_documents (
+      source_id INTEGER PRIMARY KEY, file_path TEXT, file_name TEXT, reviewed INTEGER, ocr_text TEXT NOT NULL
+    );
+    CREATE VIRTUAL TABLE japanese_fts USING fts5(search_text, content='', tokenize='unicode61');
+  `);
+  indexDb.close();
+  writeFileSync(extensionPath, "not a native SQLite extension");
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({
+    database,
+    japanese: { indexPath, extensionPath, busyTimeoutMs: 500, required: true },
+  });
+  try {
+    await assert.rejects(search.ready(), SearchUnavailableError);
+    assert.deepEqual(search.getJapaneseStatus(), {
+      state: "unavailable",
+      code: "JAPANESE_WORKER_STARTUP_FAILED",
+      retryable: false,
+    });
+    // "sample" is present in the standard fixture. The diagnostics must show
+    // the failed required-Japanese path rather than misreporting standard-only.
+    await assert.rejects(
+      search.search({ query: "sample", limit: 10 }, undefined, {
+        diagnostics: { level: "summary", requestId: "required-worker-failure" },
+      }),
+      error => {
+        assert.ok(error instanceof OcrSearchError);
+        assert.ok(
+          error instanceof SearchUnavailableError ||
+          error.code === "SEARCH_WORKER_FAILED",
+        );
+        assert.equal(error.diagnostics?.outcome, "error");
+        assert.equal(error.diagnostics?.mode, "unknown");
+        assert.equal(error.diagnostics?.stages.tokenize.outcome, "error");
+        return true;
+      },
+    );
+  } finally {
+    search.close();
+    database.close();
+    rmSync(directory, { recursive: true, force: true });
   }
 });
 
@@ -153,6 +234,11 @@ test("unavailable optional Japanese files fall back to standard search", async (
   });
   try {
     assert.equal(search.japaneseEnabled, false);
+    assert.deepEqual(search.getJapaneseStatus(), {
+      state: "unavailable",
+      code: "JAPANESE_INDEX_INITIALIZATION_FAILED",
+      retryable: false,
+    });
     const result = await search.search({ query: "sample", limit: 10 });
     assert.equal(result.returned, result.results.length);
   } finally {
@@ -164,6 +250,7 @@ test("unavailable optional Japanese files fall back to standard search", async (
 test("root API exposes one search request/result contract and shared errors", async () => {
   const api = await import("../src/index.js");
   assert.equal(typeof api.createOcrSearch, "function");
+  assert.equal(typeof api.extractPhraseTerms, "function");
   assert.equal(typeof api.OcrSearchError, "function");
   assert.equal("compileQuery" in api, false);
   assert.equal("StandardSearchRepository" in api, false);
@@ -179,4 +266,201 @@ test("package root exports the unified search types", () => {
   assert.ok(options.database);
   options.database.close();
   assert.equal(result.returned, 0);
+  const execution: SearchExecutionOptions = { diagnostics: { level: "detail", requestId: "type-check-1" } };
+  assert.equal(execution.diagnostics?.level, "detail");
+});
+
+
+test("diagnostics are opt-in and do not change search result semantics", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    const ordinary = await search.search({ query: "sample", limit: 10 });
+    assert.equal("diagnostics" in ordinary, false);
+    const traced = await search.search({ query: "sample", limit: 10 }, undefined, {
+      diagnostics: { level: "summary", requestId: "semantics-1" },
+    });
+    const { diagnostics, ...plain } = traced;
+    assert.deepEqual(plain, ordinary);
+    assert.equal(diagnostics?.requestId, "semantics-1");
+    assert.equal(diagnostics?.outcome, "success");
+    assert.equal(diagnostics?.mode, "standard-only");
+    assert.equal(diagnostics?.stages.parse.outcome, "success");
+    assert.equal(diagnostics?.stages.tokenize.outcome, "skipped");
+    assert.equal(diagnostics?.counts.returned, ordinary.returned);
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("concurrent diagnostics remain isolated by request", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    const [left, right] = await Promise.all([
+      search.search({ query: "alpha", label: "private-label-a", limit: 5 }, undefined, {
+        diagnostics: { level: "detail", requestId: "concurrent-A" },
+      }),
+      search.search({ query: "beta", limit: 7 }, undefined, {
+        diagnostics: { level: "detail", requestId: "concurrent-B" },
+      }),
+    ]);
+    assert.equal(left.diagnostics?.requestId, "concurrent-A");
+    assert.equal(right.diagnostics?.requestId, "concurrent-B");
+    assert.equal(left.diagnostics?.counts.returned, left.returned);
+    assert.equal(right.diagnostics?.counts.returned, right.returned);
+    assert.match(left.diagnostics?.detail?.sqlTemplate ?? "", /si\.file_path = \?/);
+    assert.doesNotMatch(right.diagnostics?.detail?.sqlTemplate ?? "", /si\.file_path = \?/);
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("summary and detail diagnostics redact search values, OCR text, and bind values", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  const secretQuery = "unique-private-search-term";
+  const secretLabel = "private-local-path-label";
+  try {
+    const summary = await search.search({ query: secretQuery, label: secretLabel }, undefined, {
+      diagnostics: { level: "summary", requestId: "redaction-summary" },
+    });
+    const detail = await search.search({ query: secretQuery, label: secretLabel }, undefined, {
+      diagnostics: { level: "detail", requestId: "redaction-detail" },
+    });
+    const summaryJson = JSON.stringify(summary.diagnostics);
+    const detailJson = JSON.stringify(detail.diagnostics);
+    for (const secret of [secretQuery, secretLabel, "OCR", "snippet"]) {
+      assert.equal(summaryJson.includes(secret), false);
+      assert.equal(detailJson.includes(secret), false);
+    }
+    assert.equal(summary.diagnostics?.detail, undefined);
+    assert.ok(detail.diagnostics?.detail?.sqlTemplate?.includes("?"));
+    assert.ok(detail.diagnostics?.detail?.bindParameters?.length);
+    assert.equal(detailJson.includes(secretQuery), false);
+    assert.equal(detailJson.includes(secretLabel), false);
+    assert.equal(detail.diagnostics?.detail?.bindParameters?.some(parameter => "value" in parameter), false);
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("diagnostics on errors preserve the original error type and code", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    await assert.rejects(
+      search.search({ query: "" }, undefined, {
+        diagnostics: { level: "summary", requestId: "error-preservation" },
+      }),
+      error => {
+        assert.ok(error instanceof OcrSearchError);
+        assert.equal(error.code, "SEARCH_QUERY_VALIDATION");
+        assert.equal(error.retryable, false);
+        assert.equal(error.diagnostics?.requestId, "error-preservation");
+        assert.equal(error.diagnostics?.outcome, "error");
+        assert.equal(error.diagnostics?.stages.parse.outcome, "error");
+        return true;
+      },
+    );
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("phrase-required Japanese failure is reported without standard-only misclassification", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    await assert.rejects(
+      search.search({ query: { type: "term", value: "猫 犬", match: "phrase" } }, undefined, {
+        diagnostics: { level: "summary", requestId: "required-japanese-failure" },
+      }),
+      error => {
+        assert.ok(error instanceof OcrSearchError);
+        assert.equal(error.code, "SEARCH_UNAVAILABLE");
+        assert.equal(error.diagnostics?.outcome, "error");
+        assert.equal(error.diagnostics?.mode, "unknown");
+        assert.equal(error.diagnostics?.stages.tokenize.outcome, "error");
+        return true;
+      },
+    );
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+
+test("diagnostics attachment failure never replaces the original error", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  const original = Object.freeze(new Error("original failure"));
+  try {
+    const internals = search as unknown as { standard: { search: (...args: any[]) => Promise<never> } };
+    internals.standard.search = async () => { throw original; };
+    await assert.rejects(
+      search.search({ query: "sample" }, undefined, {
+        diagnostics: { level: "summary", requestId: "frozen-error" },
+      }),
+      error => error === original,
+    );
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+test("diagnostics request IDs reject empty, oversized, and non-visible identifiers", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    for (const requestId of ["", "bad id", "line\nbreak", "x".repeat(129)]) {
+      await assert.rejects(
+        search.search({ query: "sample" }, undefined, {
+          diagnostics: { level: "summary", requestId },
+        }),
+        TypeError,
+      );
+    }
+  } finally {
+    search.close();
+    database.close();
+  }
+});
+
+
+test("diagnostics count each Boolean AST node exactly once", async () => {
+  const database = createStandardSearchFixture("keyset-pagination");
+  const search = new OcrSearch({ database });
+  try {
+    const result = await search.search({
+      query: {
+        type: "and",
+        nodes: [
+          { type: "term", value: "sample" },
+          {
+            type: "or",
+            nodes: [
+              { type: "term", value: "alpha" },
+              { type: "not", node: { type: "term", value: "beta" } },
+            ],
+          },
+        ],
+      },
+      limit: 10,
+    }, undefined, {
+      diagnostics: { level: "summary", requestId: "ast-node-counts" },
+    });
+    assert.equal(result.diagnostics?.counts.astNodes, 6);
+    assert.equal(result.diagnostics?.counts.terms, 3);
+    assert.equal(result.diagnostics?.counts.phraseTerms, 0);
+  } finally {
+    search.close();
+    database.close();
+  }
 });

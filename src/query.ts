@@ -7,7 +7,7 @@ export const MAX_QUERY_CHILDREN = 16;
 export const MAX_QUERY_TERM_CODE_POINTS = 500;
 
 export type QueryNode =
-  | { type: "term"; value: string }
+  | { type: "term"; value: string; match?: "phrase" }
   | { type: "and" | "or"; nodes: QueryNode[] }
   | { type: "not"; node: QueryNode };
 
@@ -70,7 +70,12 @@ export function parseSearchQuery(input: unknown): QueryNode {
       if (codePointCountExceeds(value, MAX_QUERY_TERM_CODE_POINTS)) {
         throw new SearchQueryValidationError(`A search term must contain at most ${MAX_QUERY_TERM_CODE_POINTS} Unicode code points.`);
       }
-      frame.assign({ type: "term", value });
+      if (object.match !== undefined && object.match !== "phrase") {
+        throw new SearchQueryValidationError("A term match mode must be phrase when specified.");
+      }
+      frame.assign(object.match === "phrase"
+        ? { type: "term", value, match: "phrase" }
+        : { type: "term", value });
       continue;
     }
     if (object.type === "not") {
@@ -116,6 +121,16 @@ export function extractPositiveTerms(node: QueryNode, negated = false): string[]
   }
 }
 
+
+/** Phrase terms in AST traversal order, including terms under NOT. */
+export function extractPhraseTerms(node: QueryNode): string[] {
+  switch (node.type) {
+    case "term": return node.match === "phrase" ? [node.value] : [];
+    case "and":
+    case "or": return node.nodes.flatMap(extractPhraseTerms);
+    case "not": return extractPhraseTerms(node.node);
+  }
+}
 
 /** All terms in the expression, including terms under NOT, in AST traversal order. */
 export function extractAllTerms(node: QueryNode): string[] {

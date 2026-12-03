@@ -1,19 +1,20 @@
 import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { SearchQueryValidationError } from "./query.js";
-import { extractAllTerms, parseSearchQuery } from "./query.js";
+import { extractAllTerms, extractPhraseTerms, parseSearchQuery } from "./query.js";
 import { SearchCancelledError, SearchUnavailableError } from "./errors.js";
+import { SearchDiagnosticsCollector, safeDiagnosticCode, validateDiagnosticsRequest, type SearchExecutionOptions } from "./diagnostics.js";
 import { StandardSearchRepository, type StandardSearchOptions, type StandardSearchRequest, type StandardSearchResult } from "./standard-search.js";
 import { assertSearchDatabaseCompatible } from "./testing.js";
-import { JapaneseSearchRepository, type JapaneseSearchOptions } from "./japanese/repository.js";
+import { JapaneseSearchRepository, type JapaneseSearchOptions, type JapaneseSearchStatus } from "./japanese/repository.js";
 
 export interface OcrSearchOptions {
   /** Caller-owned OCR database connection. OCR-SEARCH never closes it. */
   database: DatabaseSync;
   standard?: StandardSearchOptions;
   /**
-   * Optional Japanese index. When omitted or unavailable, search transparently
-   * uses the standard OCR index and does not start a Worker.
+   * Optional Japanese index. By default, unavailable Japanese search falls
+   * back to standard OCR search. Set required: true to prohibit that fallback.
    */
   japanese?: JapaneseSearchOptions;
 }
@@ -28,12 +29,20 @@ export class OcrSearch {
   private readonly japanese: JapaneseSearchRepository | undefined;
   private readonly database: DatabaseSync;
   private japaneseAttached = false;
+  private readonly japaneseConfigured: boolean;
+  private readonly japaneseRequired: boolean;
+  private japaneseInitializationFailed = false;
   private closed = false;
 
   constructor(options: OcrSearchOptions) {
     assertSearchDatabaseCompatible(options.database);
     this.database = options.database;
     this.standard = new StandardSearchRepository(options.database, options.standard);
+    this.japaneseConfigured = options.japanese !== undefined;
+    this.japaneseRequired = options.japanese?.required === true;
+    if (this.japaneseRequired && !options.japanese) {
+      throw new SearchQueryValidationError("Japanese search is required but no Japanese search options were provided.");
+    }
 
     if (options.japanese) {
       const maxPendingRequests = options.japanese.maxPendingRequests ?? 4;
@@ -58,10 +67,17 @@ export class OcrSearch {
         }
         this.japanese = JapaneseSearchRepository.open(options.japanese);
       } catch (error) {
-        options.japanese.log?.("[ocr-search] Japanese index unavailable; using standard search only:", error);
+        options.japanese.log?.("[ocr-search] Japanese index initialization failed:", error);
+        this.japaneseInitializationFailed = true;
         if (this.japaneseAttached) {
           try { this.database.exec("DETACH DATABASE ocr_search_japanese"); } catch { /* Preserve standard-search availability. */ }
           this.japaneseAttached = false;
+        }
+        if (this.japaneseRequired) {
+          throw new SearchUnavailableError("Required Japanese search could not be initialized.", {
+            cause: error,
+            retryable: false,
+          });
         }
       }
     }
@@ -72,7 +88,20 @@ export class OcrSearch {
     return this.japanese !== undefined && this.japaneseAttached;
   }
 
-  /** Resolve when the optional Japanese tokenizer Worker is ready. */
+  /** A side-effect-free snapshot; null means Japanese search was not configured. */
+  getJapaneseStatus(): JapaneseSearchStatus | null {
+    if (!this.japaneseConfigured) return null;
+    if (this.closed) {
+      return { state: "closed", code: "JAPANESE_SEARCH_CLOSED", retryable: false };
+    }
+    if (this.japanese) return this.japanese.getStatus();
+    if (this.japaneseInitializationFailed) {
+      return { state: "unavailable", code: "JAPANESE_INDEX_INITIALIZATION_FAILED", retryable: false };
+    }
+    return { state: "unavailable", code: "JAPANESE_SEARCH_UNAVAILABLE", retryable: false };
+  }
+
+  /** Resolve when the configured Japanese tokenizer Worker is ready. */
   ready(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
       return Promise.reject(new SearchCancelledError("Japanese search readiness wait was cancelled.", { cause: signal.reason }));
@@ -84,32 +113,86 @@ export class OcrSearch {
     return this.japanese.ready(signal);
   }
 
-  async search(request: StandardSearchRequest, signal?: AbortSignal): Promise<StandardSearchResult> {
-    if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
-    if (signal?.aborted) throw new SearchCancelledError();
-
-    let japaneseMatches: Map<string, readonly string[]> | undefined;
-    if (this.japaneseEnabled && this.japanese) {
+  async search(request: StandardSearchRequest, signal?: AbortSignal, execution?: SearchExecutionOptions): Promise<StandardSearchResult> {
+    const diagnosticsRequest = execution?.diagnostics === undefined ? undefined : validateDiagnosticsRequest(execution.diagnostics);
+    const diagnostics = diagnosticsRequest ? new SearchDiagnosticsCollector(diagnosticsRequest) : undefined;
+    const attachErrorDiagnostics = (error: unknown): void => {
+      if (!diagnostics) return;
       try {
-        const ast = parseSearchQuery(request?.query);
-        const terms = [...new Set(extractAllTerms(ast))];
-        japaneseMatches = new Map();
-        // The AST is bounded to 32 nodes. Sequential tokenization keeps the
-        // Worker queue bounded and avoids loading multiple language models.
-        for (const term of terms) {
-          if (signal?.aborted) throw new SearchCancelledError();
-          const tokens = await this.japanese.tokenize(term, signal);
-          if (tokens.length > 0) japaneseMatches.set(term, tokens);
+        if (error && typeof error === "object") {
+          const snapshot = diagnostics.snapshot("error");
+          Object.defineProperty(error, "diagnostics", { value: snapshot, configurable: true, enumerable: true });
         }
-      } catch (error) {
-        if (error instanceof SearchCancelledError || signal?.aborted) throw error;
-        // The Japanese index is an optional accelerator/source. A broken or
-        // unavailable Worker must never disable ordinary OCR search.
-        japaneseMatches = undefined;
-      }
-    }
+      } catch { /* Diagnostics must never replace the original search error. */ }
+    };
+    try {
+      if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
+      if (signal?.aborted) throw new SearchCancelledError();
 
-    return this.standard.search(request, signal, japaneseMatches);
+      const parseStarted = diagnostics ? performance.now() : 0;
+      let ast: ReturnType<typeof parseSearchQuery>;
+      try { ast = parseSearchQuery(request?.query); }
+      catch (error) {
+        diagnostics?.failStage("parse", safeDiagnosticCode(error), parseStarted);
+        throw error;
+      }
+      const walk = (node: typeof ast): { nodes: number; terms: number; phrases: number } => {
+        if (node.type === "term") return { nodes: 1, terms: 1, phrases: node.match === "phrase" ? 1 : 0 };
+        if (node.type === "not") { const child = walk(node.node); return { nodes: child.nodes + 1, terms: child.terms, phrases: child.phrases }; }
+        return node.nodes.reduce((sum, child) => { const item = walk(child); return { nodes: sum.nodes + item.nodes, terms: sum.terms + item.terms, phrases: sum.phrases + item.phrases }; }, { nodes: 1, terms: 0, phrases: 0 });
+      };
+      const terms = [...new Set(extractAllTerms(ast))];
+      const phraseTerms = new Set(extractPhraseTerms(ast));
+      const requiresJapanese = this.japaneseRequired || phraseTerms.size > 0;
+      if (diagnostics) {
+        const astCounts = walk(ast);
+        diagnostics.setCounts({ astNodes: astCounts.nodes, terms: astCounts.terms, phraseTerms: astCounts.phrases });
+      }
+      diagnostics?.stage("parse", "success", parseStarted);
+      if (requiresJapanese && (!this.japaneseEnabled || !this.japanese)) {
+        diagnostics?.failStage("tokenize", "SEARCH_UNAVAILABLE");
+        throw new SearchUnavailableError("This query requires an available Japanese search index and tokenizer.", { retryable: true });
+      }
+
+      let japaneseMatches: Map<string, readonly string[]> | undefined;
+      if (this.japaneseEnabled && this.japanese) {
+        const tokenizeStarted = diagnostics ? performance.now() : 0;
+        try {
+          japaneseMatches = new Map();
+          let tokenCount = 0;
+          for (const term of terms) {
+            if (signal?.aborted) throw new SearchCancelledError();
+            const tokens = await this.japanese.tokenize(term, signal);
+            if (tokens.length === 0 && (this.japaneseRequired || phraseTerms.has(term))) {
+              throw new SearchQueryValidationError("The Japanese tokenizer produced no searchable tokens for a query term.");
+            }
+            if (tokens.length > 0) japaneseMatches.set(term, tokens);
+            if (diagnostics) {
+              tokenCount += tokens.length;
+              diagnostics.setCounts({ tokens: tokenCount });
+            }
+          }
+          diagnostics?.stage("tokenize", "success", tokenizeStarted);
+        } catch (error) {
+          diagnostics?.failStage("tokenize", safeDiagnosticCode(error), tokenizeStarted);
+          if (error instanceof SearchCancelledError || signal?.aborted) throw error;
+          if (requiresJapanese) throw error;
+          japaneseMatches = undefined;
+        }
+      }
+      const usedJapanese = !!japaneseMatches && japaneseMatches.size > 0;
+      diagnostics?.setMode(usedJapanese ? "standard+japanese" : "standard-only");
+      if (diagnostics && !this.japaneseEnabled) diagnostics.skipStage("tokenize");
+      const result = await this.standard.search(request, signal, japaneseMatches, { ast, diagnostics }, !requiresJapanese);
+      if (diagnostics) {
+        try { return { ...result, diagnostics: diagnostics.snapshot("success") }; }
+        catch { return result; }
+      }
+      return result;
+    } catch (error) {
+      attachErrorDiagnostics(error);
+      throw error;
+    }
   }
 
   close(): void {
