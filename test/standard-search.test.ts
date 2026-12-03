@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { StandardSearchRepository } from "../src/standard-search.js";
-import { SearchCancelledError, SearchQueryValidationError } from "../src/index.js";
+import { SearchCancelledError, SearchQueryError, SearchQueryValidationError } from "../src/index.js";
 
 interface FixtureRow {
   id: number; label: string; fileName: string; text: string; reviewed: number | null;
@@ -124,6 +124,30 @@ test("standard search excludes NULL OCR text from negative branches", async () =
       },
     });
     assert.deepEqual(result.results.map((row) => row.id), [1]);
+  } finally {
+    repository.close();
+    db.close();
+  }
+});
+
+
+test("standard search retries without Japanese index only when fallback is allowed", async () => {
+  const scenario = baseline.cases.find(item => item.id === "keyset-pagination")!;
+  const db = createDb(scenario);
+  const repository = new StandardSearchRepository(db);
+  const japaneseMatches = new Map([["sample", ["sample"]]]);
+  try {
+    // The query references an unattached Japanese index. Optional mode may
+    // retry the same AST against the standard index.
+    const fallback = await repository.search({ query: "sample" }, undefined, japaneseMatches);
+    assert.ok(fallback.returned > 0);
+
+    // Required mode must preserve the SQL failure instead of hiding it with
+    // a standard-only retry.
+    await assert.rejects(
+      repository.search({ query: "sample" }, undefined, japaneseMatches, false),
+      SearchQueryError,
+    );
   } finally {
     repository.close();
     db.close();
