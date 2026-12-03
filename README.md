@@ -70,6 +70,27 @@ try {
 
 `OcrSearch.search()` は Promise を返しますが、SQLite query 自体は呼び出し元 thread 上で同期実行されます。Promise 化は non-blocking 化を意味しません。AbortSignal は処理開始前または日本語 tokenization 待機中の cancel を扱います。実行中の同期 SQLite query は中断しません。
 
+## 検索 diagnostics
+
+検索ごとの診断情報は既定で無効です。server 側で運用者権限を確認したうえで、`search(request, signal?, execution?)` の第3引数に `SearchExecutionOptions` を渡します。既存の2引数呼び出しはそのまま利用できます。request ID は呼び出し側（通常は Web UI server）が発行し、1〜128文字の可視 ASCII 文字である必要があります。
+
+```ts
+const result = await search.search(
+  { query: "猫", limit: 20 },
+  signal,
+  { diagnostics: { level: "summary", requestId: "req-01H..." } },
+);
+// result.diagnostics は optional。level: "detail" は operator-only に制限する。
+```
+
+- `summary`: mode、parse / tokenize / compile / database の outcome と所要時間、安全な件数、stable error code を返します。query、term、token、OCR 本文、snippet、path、SQL、bind value は含みません。
+- `detail`: summary に加え、placeholder を保持した SQL template と bind parameter の index / SQLite 型 / 必要な文字列・byte 長を返します。値は含みません。内部 SQL/schema を開示するため operator-only としてください。
+- 成功時は結果に optional な `diagnostics` を付加します。失敗時は元の error type / code / retryable / cause を維持し、可能な場合に error object の `diagnostics` を付加します。
+- collector は request ごとに生成され、並列検索間で共有しません。diagnostics 無効時は診断計測・追加 DB query を行いません。
+- `EXPLAIN QUERY PLAN` は自動実行しません。query plan の調査は別途、運用者が明示的に opt-in する設計とします。
+
+diagnostics level の認可、HTTP request ID header、外部公開可否、ログ保持は consumer server の責務です。ブラウザーからの flag をそのまま level 昇格に使用しないでください。
+
 ## 日本語検索を有効にする
 
 日本語検索は index と native extension の両方を設定した場合だけ有効化されます。Vaporetto model は Worker 内で初期化されます。
