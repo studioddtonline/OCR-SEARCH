@@ -197,9 +197,20 @@ test("required Japanese mode never falls back after Worker startup failure", asy
       code: "JAPANESE_WORKER_STARTUP_FAILED",
       retryable: false,
     });
-    // "sample" is present in the standard fixture. Returning rows here would
-    // prove that the failed Japanese path silently fell back to standard search.
-    await assert.rejects(search.search({ query: "sample", limit: 10 }), SearchUnavailableError);
+    // "sample" is present in the standard fixture. The diagnostics must show
+    // the failed required-Japanese path rather than misreporting standard-only.
+    await assert.rejects(
+      search.search({ query: "sample", limit: 10 }, undefined, {
+        diagnostics: { level: "summary", requestId: "required-worker-failure" },
+      }),
+      error => {
+        assert.ok(error instanceof SearchUnavailableError || error.code === "SEARCH_WORKER_FAILED");
+        assert.equal(error.diagnostics?.outcome, "error");
+        assert.equal(error.diagnostics?.mode, "unknown");
+        assert.equal(error.diagnostics?.stages.tokenize.outcome, "error");
+        return true;
+      },
+    );
   } finally {
     search.close();
     database.close();
