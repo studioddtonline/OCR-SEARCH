@@ -4,30 +4,61 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { StandardSearchRepository } from "../src/standard-search.js";
-import { SearchCancelledError, SearchQueryError, SearchQueryValidationError } from "../src/index.js";
+import {
+  SearchCancelledError,
+  SearchQueryError,
+  SearchQueryValidationError,
+} from "../src/index.js";
 
 interface FixtureRow {
-  id: number; label: string; fileName: string; text: string; reviewed: number | null;
+  id: number;
+  label: string;
+  fileName: string;
+  text: string;
+  reviewed: number | null;
 }
 interface FixtureQuery {
-  query: unknown; label?: string; reviewed?: boolean; limit?: number; offset?: number;
-  afterId?: number; snippetLength?: number; expectedIds: number[];
-  nextAfterId?: number | null; snippetMustContain?: string; snippetMustNotEqual?: string;
+  query: unknown;
+  label?: string;
+  reviewed?: boolean;
+  limit?: number;
+  offset?: number;
+  afterId?: number;
+  snippetLength?: number;
+  expectedIds: number[];
+  nextAfterId?: number | null;
+  snippetMustContain?: string;
+  snippetMustNotEqual?: string;
 }
 interface FixtureCase {
-  id: string; rows: FixtureRow[]; queries: FixtureQuery[]; schemaFile?: string;
+  id: string;
+  rows: FixtureRow[];
+  queries: FixtureQuery[];
+  schemaFile?: string;
 }
 const root = resolve(import.meta.dirname, "..");
-const baseline = JSON.parse(readFileSync(resolve(root, "test/fixtures/standard-search-baseline.json"), "utf8")) as { cases: FixtureCase[] };
+const baseline = JSON.parse(
+  readFileSync(
+    resolve(root, "test/fixtures/standard-search-baseline.json"),
+    "utf8",
+  ),
+) as { cases: FixtureCase[] };
 
 function createDb(scenario: FixtureCase): DatabaseSync {
   const schemaName = scenario.schemaFile ?? "ocr-search-schema.sql";
-  const schema = readFileSync(resolve(root, "test/fixtures", schemaName), "utf8");
+  const schema = readFileSync(
+    resolve(root, "test/fixtures", schemaName),
+    "utf8",
+  );
   const db = new DatabaseSync(":memory:");
   db.exec(schema);
-  const insert = db.prepare("INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)");
-  for (const row of scenario.rows) insert.run(row.id, row.label, row.fileName, row.text, row.reviewed);
-  if (scenario.rows.length) db.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
+  const insert = db.prepare(
+    "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
+  );
+  for (const row of scenario.rows)
+    insert.run(row.id, row.label, row.fileName, row.text, row.reviewed);
+  if (scenario.rows.length)
+    db.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
   return db;
 }
 
@@ -36,7 +67,11 @@ for (const scenario of baseline.cases) {
     const db = createDb(scenario);
     try {
       for (const query of scenario.queries) {
-        const repository = new StandardSearchRepository(db, { defaultLimit: 20, maxLimit: 50, snippetLength: query.snippetLength ?? 160 });
+        const repository = new StandardSearchRepository(db, {
+          defaultLimit: 20,
+          maxLimit: 50,
+          snippetLength: query.snippetLength ?? 160,
+        });
         const result = await repository.search({
           query: query.query,
           ...(query.label !== undefined ? { label: query.label } : {}),
@@ -45,15 +80,32 @@ for (const scenario of baseline.cases) {
           ...(query.offset !== undefined ? { offset: query.offset } : {}),
           ...(query.afterId !== undefined ? { afterId: query.afterId } : {}),
         });
-        assert.deepEqual(result.results.map(row => row.id), query.expectedIds);
-        if (Object.hasOwn(query, "nextAfterId")) assert.equal(result.nextAfterId, query.nextAfterId);
-        if (query.snippetMustContain) assert.ok(result.results[0]?.snippet.includes(query.snippetMustContain));
-        if (query.snippetMustNotEqual) assert.notEqual(result.results[0]?.snippet, query.snippetMustNotEqual);
+        assert.deepEqual(
+          result.results.map((row) => row.id),
+          query.expectedIds,
+        );
+        if (Object.hasOwn(query, "nextAfterId"))
+          assert.equal(result.nextAfterId, query.nextAfterId);
+        if (query.snippetMustContain)
+          assert.ok(
+            result.results[0]?.snippet.includes(query.snippetMustContain),
+          );
+        if (query.snippetMustNotEqual)
+          assert.notEqual(
+            result.results[0]?.snippet,
+            query.snippetMustNotEqual,
+          );
         repository.close();
       }
       if (scenario.id === "surrogate-pair-boundaries") {
-        const repository = new StandardSearchRepository(db, { snippetLength: 160 });
-        assert.ok((await repository.search({ query: "a", limit: 5 })).results[0]?.snippet.includes("𠮷"));
+        const repository = new StandardSearchRepository(db, {
+          snippetLength: 160,
+        });
+        assert.ok(
+          (
+            await repository.search({ query: "a", limit: 5 })
+          ).results[0]?.snippet.includes("𠮷"),
+        );
         repository.close();
       }
     } finally {
@@ -65,7 +117,9 @@ for (const scenario of baseline.cases) {
 }
 
 test("standard search package boundary applies defaults and validates pagination", async () => {
-  const scenario = baseline.cases.find(item => item.id === "keyset-pagination")!;
+  const scenario = baseline.cases.find(
+    (item) => item.id === "keyset-pagination",
+  )!;
   const db = createDb(scenario);
   const repository = new StandardSearchRepository(db);
   try {
@@ -75,39 +129,74 @@ test("standard search package boundary applies defaults and validates pagination
     const constrained = new StandardSearchRepository(db, { maxLimit: 10 });
     assert.equal((await constrained.search({ query: "sample" })).limit, 10);
     constrained.close();
-    assert.throws(() => new StandardSearchRepository(db, { defaultLimit: 20, maxLimit: 10 }), SearchQueryValidationError);
-    assert.throws(() => new StandardSearchRepository(db, { snippetLength: 39 }), SearchQueryValidationError);
-    assert.throws(() => new StandardSearchRepository(db, { snippetLength: 1001 }), SearchQueryValidationError);
+    assert.throws(
+      () =>
+        new StandardSearchRepository(db, { defaultLimit: 20, maxLimit: 10 }),
+      SearchQueryValidationError,
+    );
+    assert.throws(
+      () => new StandardSearchRepository(db, { snippetLength: 39 }),
+      SearchQueryValidationError,
+    );
+    assert.throws(
+      () => new StandardSearchRepository(db, { snippetLength: 1001 }),
+      SearchQueryValidationError,
+    );
     for (const request of [
-      { query: "sample", limit: 0 }, { query: "sample", limit: -1 },
-      { query: "sample", limit: 1.5 }, { query: "sample", limit: 51 },
-      { query: "sample", offset: -1 }, { query: "sample", offset: 1.5 },
-      { query: "sample", offset: 1_000_001 }, { query: "sample", afterId: 0 },
+      { query: "sample", limit: 0 },
+      { query: "sample", limit: -1 },
+      { query: "sample", limit: 1.5 },
+      { query: "sample", limit: 51 },
+      { query: "sample", offset: -1 },
+      { query: "sample", offset: 1.5 },
+      { query: "sample", offset: 1_000_001 },
+      { query: "sample", afterId: 0 },
       { query: "sample", afterId: Number.MAX_SAFE_INTEGER + 1 },
       { query: "sample", afterId: 1, offset: 1 },
     ]) {
-      await assert.rejects(repository.search(request), SearchQueryValidationError);
+      await assert.rejects(
+        repository.search(request),
+        SearchQueryValidationError,
+      );
     }
-    assert.equal((await repository.search({ query: "sample", afterId: 1, offset: 0 })).returned, 2);
-  } finally { repository.close(); db.close(); }
+    assert.equal(
+      (await repository.search({ query: "sample", afterId: 1, offset: 0 }))
+        .returned,
+      2,
+    );
+  } finally {
+    repository.close();
+    db.close();
+  }
 });
 
 test("standard search checks AbortSignal before running the synchronous query", async () => {
-  const scenario = baseline.cases.find(item => item.id === "keyset-pagination")!;
+  const scenario = baseline.cases.find(
+    (item) => item.id === "keyset-pagination",
+  )!;
   const db = createDb(scenario);
   const repository = new StandardSearchRepository(db);
   const controller = new AbortController();
   controller.abort();
   try {
-    await assert.rejects(repository.search({ query: "sample" }, controller.signal), SearchCancelledError);
-  } finally { repository.close(); db.close(); }
+    await assert.rejects(
+      repository.search({ query: "sample" }, controller.signal),
+      SearchCancelledError,
+    );
+  } finally {
+    repository.close();
+    db.close();
+  }
 });
-
 
 test("standard search excludes NULL OCR text from negative branches", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(resolve(root, "test/fixtures/ocr-search-schema.sql"), "utf8"));
-  const insert = db.prepare("INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)");
+  db.exec(
+    readFileSync(resolve(root, "test/fixtures/ocr-search-schema.sql"), "utf8"),
+  );
+  const insert = db.prepare(
+    "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
+  );
   insert.run(1, "Book", "001.webp", "alpha appears here", 0);
   insert.run(2, "Book", "002.webp", null, 0);
   insert.run(3, "Book", "003.webp", "beta appears here", 0);
@@ -123,22 +212,64 @@ test("standard search excludes NULL OCR text from negative branches", async () =
         ],
       },
     });
-    assert.deepEqual(result.results.map((row) => row.id), [1]);
+    assert.deepEqual(
+      result.results.map((row) => row.id),
+      [1],
+    );
   } finally {
     repository.close();
     db.close();
   }
 });
 
-
-test("phrase search does not retry without the Japanese index after SQL failure", async () => {
-  const scenario = baseline.cases.find(item => item.id === "keyset-pagination")!;
+test("standard search retries without Japanese index only when fallback is allowed", async () => {
+  const scenario = baseline.cases.find(
+    (item) => item.id === "keyset-pagination",
+  )!;
   const db = createDb(scenario);
   const repository = new StandardSearchRepository(db);
+  const japaneseMatches = new Map([["sample", ["sample"]]]);
+  try {
+    // The query references an unattached Japanese index. Optional mode may
+    // retry the same AST against the standard index.
+    const fallback = await repository.search(
+      { query: "sample" },
+      undefined,
+      japaneseMatches,
+    );
+    assert.ok(fallback.returned > 0);
+
+    // Required mode must preserve the SQL failure instead of hiding it with
+    // a standard-only retry.
+    await assert.rejects(
+      repository.search(
+        { query: "sample" },
+        undefined,
+        japaneseMatches,
+        undefined,
+        false,
+      ),
+      SearchQueryError,
+    );
+  } finally {
+    repository.close();
+    db.close();
+  }
+});
+
+test("phrase search does not retry without the Japanese index after SQL failure", async () => {
+  const scenario = baseline.cases.find(
+    (item) => item.id === "keyset-pagination",
+  )!;
+  const db = createDb(scenario);
+  const repository = new StandardSearchRepository(db);
+
   try {
     await assert.rejects(
       repository.search(
-        { query: { type: "term", value: "猫 犬", match: "phrase" } },
+        {
+          query: { type: "term", value: "猫 犬", match: "phrase" },
+        },
         undefined,
         new Map([["猫 犬", ["猫", "犬"]]]),
         undefined,
