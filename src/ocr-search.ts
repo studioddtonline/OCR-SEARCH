@@ -139,7 +139,7 @@ export class OcrSearch {
       const walk = (node: typeof ast): { nodes: number; terms: number; phrases: number } => {
         if (node.type === "term") return { nodes: 1, terms: 1, phrases: node.match === "phrase" ? 1 : 0 };
         if (node.type === "not") { const child = walk(node.node); return { nodes: child.nodes + 1, terms: child.terms, phrases: child.phrases }; }
-        return node.nodes.reduce((sum, child) => { const item = walk(child); return { nodes: sum.nodes + item.nodes + 1, terms: sum.terms + item.terms, phrases: sum.phrases + item.phrases }; }, { nodes: 0, terms: 0, phrases: 0 });
+        return node.nodes.reduce((sum, child) => { const item = walk(child); return { nodes: sum.nodes + item.nodes, terms: sum.terms + item.terms, phrases: sum.phrases + item.phrases }; }, { nodes: 1, terms: 0, phrases: 0 });
       };
       const terms = [...new Set(extractAllTerms(ast))];
       const phraseTerms = new Set(extractPhraseTerms(ast));
