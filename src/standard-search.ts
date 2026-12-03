@@ -195,7 +195,10 @@ export class StandardSearchRepository {
       execution?.diagnostics?.failStage("database", safeDiagnosticCode(cause), databaseStarted);
       // If the optional attached Japanese index becomes unavailable after
       // tokenization, retry the same AST against the standard index alone.
-      if (japaneseMatches.size > 0) return this.search(request, signal, new Map(), execution);
+      if (japaneseMatches.size > 0) {
+        execution?.diagnostics?.setMode("standard-only");
+        return this.search(request, signal, new Map(), execution);
+      }
       throw new SearchQueryError("Search could not be completed.", { cause });
     }
     const hasMore = rows.length > limit;
