@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createStandardSearchFixture } from "./support/standard-search-fixture.mjs";
 import { createJapaneseSearchFixtureIndex } from "./support/japanese-search-fixture.mjs";
 import { OcrSearch } from "../src/ocr-search.js";
-import { SearchUnavailableError } from "../src/errors.js";
+import { OcrSearchError, SearchUnavailableError } from "../src/errors.js";
 import { isReviewed } from "../src/reviewed.js";
 
 test("isReviewed follows the shared nullable reviewed contract", () => {
@@ -204,7 +204,11 @@ test("required Japanese mode never falls back after Worker startup failure", asy
         diagnostics: { level: "summary", requestId: "required-worker-failure" },
       }),
       error => {
-        assert.ok(error instanceof SearchUnavailableError || error.code === "SEARCH_WORKER_FAILED");
+        assert.ok(error instanceof OcrSearchError);
+        assert.ok(
+          error instanceof SearchUnavailableError ||
+          error.code === "SEARCH_WORKER_FAILED",
+        );
         assert.equal(error.diagnostics?.outcome, "error");
         assert.equal(error.diagnostics?.mode, "unknown");
         assert.equal(error.diagnostics?.stages.tokenize.outcome, "error");
@@ -353,6 +357,7 @@ test("diagnostics on errors preserve the original error type and code", async ()
         diagnostics: { level: "summary", requestId: "error-preservation" },
       }),
       error => {
+        assert.ok(error instanceof OcrSearchError);
         assert.equal(error.code, "SEARCH_QUERY_VALIDATION");
         assert.equal(error.retryable, false);
         assert.equal(error.diagnostics?.requestId, "error-preservation");
@@ -376,6 +381,7 @@ test("phrase-required Japanese failure is reported without standard-only misclas
         diagnostics: { level: "summary", requestId: "required-japanese-failure" },
       }),
       error => {
+        assert.ok(error instanceof OcrSearchError);
         assert.equal(error.code, "SEARCH_UNAVAILABLE");
         assert.equal(error.diagnostics?.outcome, "error");
         assert.equal(error.diagnostics?.mode, "unknown");
