@@ -22,6 +22,7 @@ export interface StandardSearchOptions {
 /** @deprecated Use OcrSearchHit from ocr-search/types. */
 export type StandardSearchHit = OcrSearchHit;
 export interface StandardSearchResult {
+  diagnostics?: import("./diagnostics.js").SearchDiagnostics;
   results: StandardSearchHit[];
   returned: number;
   offset: number;
