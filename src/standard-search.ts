@@ -156,7 +156,7 @@ export class StandardSearchRepository {
       }
     }
     const compileStarted = execution?.diagnostics ? performance.now() : 0;
-    let compiled;
+    let compiled: ReturnType<typeof compileQuery>;
     try {
       compiled = compileQuery(ast, japaneseMatches);
       execution?.diagnostics?.stage("compile", "success", compileStarted);
