@@ -4,7 +4,7 @@ import { extractPositiveTerms, parseSearchQuery, SearchQueryValidationError, typ
 import { compileQuery } from "./query-compiler.js";
 import { reviewedSqlPredicate } from "./reviewed.js";
 import type { OcrSearchHit } from "./types.js";
-import { SearchDiagnosticsCollector, safeDiagnosticCode } from "./diagnostics.js";
+import { safeDiagnosticCode, type SearchDiagnosticsCollector } from "./diagnostics.js";
 
 export interface StandardSearchRequest {
   query: unknown;
