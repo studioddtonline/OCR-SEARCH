@@ -138,7 +138,8 @@ export class StandardSearchRepository {
       request: StandardSearchRequest,
           signal?: AbortSignal,
               japaneseMatches: ReadonlyMap<string, readonly string[]> = new Map(),
-                ): Promise<StandardSearchResult> {
+      allowJapaneseFallback = true,
+  ): Promise<StandardSearchResult> {
     if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
     if (signal?.aborted) throw new SearchCancelledError();
     const { limit, offset } = validateRequest(request, this.config);
@@ -184,7 +185,9 @@ export class StandardSearchRepository {
     } catch (cause) {
       // If the optional attached Japanese index becomes unavailable after
       // tokenization, retry the same AST against the standard index alone.
-      if (japaneseMatches.size > 0) return this.search(request, signal, new Map());
+      if (japaneseMatches.size > 0 && allowJapaneseFallback) {
+        return this.search(request, signal, new Map(), false);
+      }
       throw new SearchQueryError("Search could not be completed.", { cause });
     }
   }
