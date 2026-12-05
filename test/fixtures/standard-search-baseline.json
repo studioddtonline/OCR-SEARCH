@@ -38,29 +38,27 @@
           "offset": 0,
           "snippetLength": 80,
           "expectedIds": [
+            3
+          ],
+          "nextAfterId": 3
+        },
+        {
+          "query": "sample",
+          "limit": 1,
+          "offset": 1,
+          "snippetLength": 80,
+          "expectedIds": [
             1
           ],
           "nextAfterId": 1
         },
         {
           "query": "sample",
-          "limit": 1,
-          "offset": 0,
-          "afterId": 1,
+          "limit": 2,
+          "offset": 2,
           "snippetLength": 80,
           "expectedIds": [
             2
-          ],
-          "nextAfterId": 2
-        },
-        {
-          "query": "sample",
-          "limit": 2,
-          "offset": 0,
-          "afterId": 2,
-          "snippetLength": 80,
-          "expectedIds": [
-            3
           ],
           "nextAfterId": null
         }
@@ -105,17 +103,6 @@
           "offset": 0,
           "snippetLength": 80,
           "expectedIds": [
-            1
-          ],
-          "nextAfterId": 1
-        },
-        {
-          "query": "川",
-          "limit": 1,
-          "offset": 0,
-          "afterId": 1,
-          "snippetLength": 80,
-          "expectedIds": [
             2
           ],
           "nextAfterId": 2
@@ -123,8 +110,17 @@
         {
           "query": "川",
           "limit": 1,
-          "offset": 0,
-          "afterId": 2,
+          "offset": 1,
+          "snippetLength": 80,
+          "expectedIds": [
+            1
+          ],
+          "nextAfterId": 1
+        },
+        {
+          "query": "川",
+          "limit": 1,
+          "offset": 2,
           "snippetLength": 80,
           "expectedIds": [
             3
@@ -200,8 +196,8 @@
             ]
           },
           "expectedIds": [
-            1,
-            2
+            2,
+            1
           ]
         },
         {
@@ -359,38 +355,6 @@
           "offset": 0,
           "snippetLength": 80,
           "expectedIds": [
-            1
-          ],
-          "nextAfterId": 1
-        },
-        {
-          "query": {
-            "type": "and",
-            "nodes": [
-              {
-                "type": "term",
-                "value": "宮崎"
-              },
-              {
-                "type": "or",
-                "nodes": [
-                  {
-                    "type": "term",
-                    "value": "アニメ"
-                  },
-                  {
-                    "type": "term",
-                    "value": "映画"
-                  }
-                ]
-              }
-            ]
-          },
-          "limit": 1,
-          "offset": 0,
-          "afterId": 1,
-          "snippetLength": 80,
-          "expectedIds": [
             2
           ],
           "nextAfterId": 2
@@ -419,8 +383,38 @@
             ]
           },
           "limit": 1,
-          "offset": 0,
-          "afterId": 2,
+          "offset": 1,
+          "snippetLength": 80,
+          "expectedIds": [
+            1
+          ],
+          "nextAfterId": 1
+        },
+        {
+          "query": {
+            "type": "and",
+            "nodes": [
+              {
+                "type": "term",
+                "value": "宮崎"
+              },
+              {
+                "type": "or",
+                "nodes": [
+                  {
+                    "type": "term",
+                    "value": "アニメ"
+                  },
+                  {
+                    "type": "term",
+                    "value": "映画"
+                  }
+                ]
+              }
+            ]
+          },
+          "limit": 1,
+          "offset": 2,
           "snippetLength": 80,
           "expectedIds": [
             3
