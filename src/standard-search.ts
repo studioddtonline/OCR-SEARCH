@@ -179,12 +179,22 @@ export class StandardSearchRepository {
       relevanceParams.push(term);
       const tokens = japaneseMatches.get(term) ?? [];
       if (tokens.length > 0) {
+        const uniqueTokens = [...new Set(tokens)];
         const phrase = `"${tokens.join(" ").replaceAll('"', '""')}"`;
-        const allTokens = tokens.map(token => `"${token.replaceAll('"', '""')}"`).join(" AND ");
+        const allTokens = uniqueTokens.map(token => `"${token.replaceAll('"', '""')}"`).join(" AND ");
         scoreParts.push("(CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 200 ELSE 0 END)");
         relevanceParams.push(phrase);
         scoreParts.push("(CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 100 ELSE 0 END)");
         relevanceParams.push(allTokens);
+
+        // Partial token matches remain candidates, but their combined score is
+        // capped below the all-token score and is zero when every token matches.
+        const partialChecks = uniqueTokens.map(token => {
+          relevanceParams.push(`"${token.replaceAll('"', '""')}"`);
+          return "CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 1 ELSE 0 END";
+        });
+        scoreParts.push(`(CASE WHEN NOT (si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?)) THEN (99.0 / ${uniqueTokens.length}) * (${partialChecks.join(" + ")}) ELSE 0 END)`);
+        relevanceParams.splice(relevanceParams.length - uniqueTokens.length, 0, allTokens);
       }
       relevanceParts.push(`(${scoreParts.join(" + ")})`);
     }
