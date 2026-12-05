@@ -168,7 +168,15 @@ export class StandardSearchRepository {
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
     const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
-    const params: Array<string | number> = [...compiled.params];
+    const relevanceParts = terms.map(() =>
+      "(CASE WHEN instr(lower(COALESCE(si.ocr_text, '')), lower(?)) > 0 THEN 1 ELSE 0 END)",
+    );
+    const relevanceSql = relevanceParts.length ? relevanceParts.join(" + ") : "0";
+    // Bind order follows SQL lexical order: SELECT score, WHERE predicates, LIMIT/OFFSET.
+    const params: Array<string | number> = [
+      ...terms,
+      ...compiled.params,
+    ];
     if (request.label !== undefined) { clauses.push("si.file_path = ?"); params.push(request.label); }
     if (request.reviewed !== undefined) clauses.push(reviewedSqlPredicate("si.reviewed", request.reviewed));
     if (request.afterId !== undefined) { clauses.push("si.id > ?"); params.push(request.afterId); }
@@ -177,10 +185,12 @@ export class StandardSearchRepository {
     if (request.afterId === undefined) params.push(offset);
 
     const sql = `
-        SELECT si.id, si.file_path, si.file_name, si.reviewed, si.ocr_text
+        SELECT si.id, si.file_path, si.file_name, si.reviewed, si.ocr_text,
+          (${relevanceSql}) AS relevance_score,
+          CASE WHEN si.reviewed IS NOT 0 THEN 1 ELSE 0 END AS reviewed_rank
         FROM source_images AS si
         WHERE ${clauses.join(" AND ")}
-        ORDER BY si.id ASC
+        ORDER BY relevance_score DESC, reviewed_rank DESC, si.id ASC
         LIMIT ? ${offsetClause}
       `;
     const databaseStarted = execution?.diagnostics ? performance.now() : 0;
