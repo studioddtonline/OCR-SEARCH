@@ -66,7 +66,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
     insertDocument.run(8, "テスト書籍", "002.webp", 1, "index-only Japanese document");
     insertJapanese.run(8, fixture.queryTokens.join(" "));
     insertDocument.run(10, "テスト書籍", "004.webp", 1, "partial-token-only");
-    insertJapanese.run(10, fixture.queryTokens[0]);
+    insertJapanese.run(10, fixture.queryTokens[0]!);
     insertDocument.run(11, "テスト書籍", "005.webp", 1, "non-adjacent-token-only");
     insertJapanese.run(11, [...fixture.queryTokens].reverse().join(" "));
     insertDocument.run(12, "テスト書籍", "006.webp", 1, fixture.query);
