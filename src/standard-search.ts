@@ -174,7 +174,7 @@ export class StandardSearchRepository {
     const relevanceParams: string[] = [];
     for (const term of terms) {
       const scoreParts = [
-        "(CASE WHEN instr(lower(COALESCE(si.ocr_text, '')), lower(?)) > 0 THEN 300 ELSE 0 END)",
+        "(CASE WHEN instr(lower(COALESCE(si.ocr_text, '')), lower(?)) > 0 THEN 400 ELSE 0 END)",
       ];
       relevanceParams.push(term);
       const tokens = japaneseMatches.get(term) ?? [];
