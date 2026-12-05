@@ -276,7 +276,7 @@ test("root API exposes one search request/result contract and shared errors", as
 test("package root exports the unified search types", () => {
   const request: SearchRequest = { query: "東京" };
   const options: SearchOptions = { database: createStandardSearchFixture("keyset-pagination") };
-  const result: SearchResult = { results: [], returned: 0, offset: 0, limit: 10, nextAfterId: null };
+  const result: SearchResult = { results: [], returned: 0, offset: 0, limit: 10, hasMore: false, nextAfterId: null };
   assert.equal(request.query, "東京");
   assert.ok(options.database);
   options.database.close();
