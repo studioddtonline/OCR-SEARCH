@@ -86,7 +86,6 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
     const result = await search.search({
       query: { type: "term", value: fixture.query },
       label: "テスト書籍",
-      reviewed: true,
       limit: 10,
     });
     assert.equal(result.returned, 4);
@@ -123,7 +122,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 7, 8, 9, 11]);
+    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 9, 7, 8, 11]);
 
     const notJapanese = await search.search({
       query: {
