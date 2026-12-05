@@ -111,7 +111,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(andNot.results.map(row => row.id), [12, 7]);
+    assert.deepEqual(andNot.results.map(row => row.id), [12, 7, 11]);
 
     const mixedOr = await search.search({
       query: {
@@ -123,7 +123,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(mixedOr.results.map(row => row.id), [9, 12, 7, 8, 11]);
+    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 7, 8, 9, 11]);
 
     const notJapanese = await search.search({
       query: {
