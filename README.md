@@ -86,7 +86,7 @@ type QueryNode =
 - Term length: 500 Unicode code points after trimming.
 - Empty terms, cyclic/shared node objects, and NOT-only expressions are rejected.
 
-Ordinary terms of 1–2 code points use literal substring matching; terms of 3 or more use the trigram FTS5 index. When Japanese search is active, all Vaporetto tokens for an ordinary term must match in the Japanese index; a single-token partial match is insufficient. Results score 400 per contiguous OCR substring, 200 per ordered adjacent Vaporetto token phrase, and 100 per all-token non-adjacent match; reviewed rows rank ahead of unreviewed rows within the same score, followed by ID ascending. AST Boolean operators are evaluated together in SQL.
+Ordinary terms of 1–2 code points use literal substring matching; terms of 3 or more use the trigram FTS5 index. When Japanese search is active, an ordinary term matches the standard OCR predicate or any Vaporetto token in the Japanese index, so partial-token candidates are retained. Ranking distinguishes match strength: 400 for a contiguous OCR substring, 200 for an ordered adjacent token phrase, 100 for all tokens matching without adjacency, and a proportional partial-token score from 1 to 99. Partial-token points are suppressed when all tokens match. Reviewed rows rank ahead of unreviewed rows within the same relevance score, followed by ID ascending. AST Boolean operators are evaluated together in SQL.
 
 A phrase term is expressed as `{ type: "term", value: "猫 犬", match: "phrase" }`. Vaporetto tokenizes it and FTS5 matches the ordered adjacent sequence. It is not proximity search, an AND of independent terms, or a query-string quoting convention.
 
