@@ -105,3 +105,16 @@ test("positive terms account for NOT parity", () => {
   });
   assert.deepEqual(extractPositiveTerms(ast), ["include", "double-negative"]);
 });
+
+
+test("ordinary Japanese terms require every Vaporetto token", () => {
+  const compiled = compileQuery(
+    parseSearchQuery("押井守健在"),
+    new Map([["押井守健在", ["押井", "守", "健在"]]]),
+  );
+  assert.match(compiled.sql, /japanese_fts MATCH \\?/);
+  assert.deepEqual(compiled.params, [
+    '"押井守健在"',
+    '"押井" AND "守" AND "健在"',
+  ]);
+});
