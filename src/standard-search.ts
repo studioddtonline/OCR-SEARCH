@@ -27,6 +27,8 @@ export interface StandardSearchResult {
   returned: number;
   offset: number;
   limit: number;
+  hasMore: boolean;
+  /** @deprecated Use offset pagination; relevance-ranked results are not ID-keyset ordered. */
   nextAfterId: number | null;
 }
 const MAX_PREPARED_STATEMENTS = 64;
@@ -235,7 +237,7 @@ export class StandardSearchRepository {
     }));
     execution?.diagnostics?.setCounts({ returned: results.length });
     return {
-      results, returned: results.length, offset, limit,
+      results, returned: results.length, offset, limit, hasMore,
       nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
     };
   }
