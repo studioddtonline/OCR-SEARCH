@@ -168,13 +168,28 @@ export class StandardSearchRepository {
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
     const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
-    const relevanceParts = terms.map(() =>
-      "(CASE WHEN instr(lower(COALESCE(si.ocr_text, '')), lower(?)) > 0 THEN 1 ELSE 0 END)",
-    );
+    const relevanceParts: string[] = [];
+    const relevanceParams: string[] = [];
+    for (const term of terms) {
+      const scoreParts = [
+        "(CASE WHEN instr(lower(COALESCE(si.ocr_text, '')), lower(?)) > 0 THEN 300 ELSE 0 END)",
+      ];
+      relevanceParams.push(term);
+      const tokens = japaneseMatches.get(term) ?? [];
+      if (tokens.length > 0) {
+        const phrase = `"${tokens.join(" ").replaceAll('"', '""')}"`;
+        const allTokens = tokens.map(token => `"${token.replaceAll('"', '""')}"`).join(" AND ");
+        scoreParts.push("(CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 200 ELSE 0 END)");
+        relevanceParams.push(phrase);
+        scoreParts.push("(CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 100 ELSE 0 END)");
+        relevanceParams.push(allTokens);
+      }
+      relevanceParts.push(`(${scoreParts.join(" + ")})`);
+    }
     const relevanceSql = relevanceParts.length ? relevanceParts.join(" + ") : "0";
     // Bind order follows SQL lexical order: SELECT score, WHERE predicates, LIMIT/OFFSET.
     const params: Array<string | number> = [
-      ...terms,
+      ...relevanceParams,
       ...compiled.params,
     ];
     if (request.label !== undefined) { clauses.push("si.file_path = ?"); params.push(request.label); }
