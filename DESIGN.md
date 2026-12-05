@@ -46,7 +46,7 @@ Public hits expose `id`, `label`, `fileName`, `reviewed`, and `snippet`; label m
 
 Reviewed semantics are fail-closed: only numeric zero is unreviewed; NULL and non-zero values are treated as reviewed. The optional reviewed filter applies to the complete query expression.
 
-Default options are `defaultLimit=20`, `maxLimit=50`, and `snippetLength=160`. Maximum maxLimit is 100; defaultLimit must be 1–50 and no greater than maxLimit; snippetLength is 40–1000. Request limit is a positive safe integer no greater than maxLimit; offset is 0–1,000,000; afterId is a positive safe integer. A non-zero offset and afterId cannot be combined. Results include `returned`, `offset`, `limit`, and `nextAfterId`.
+Default options are `defaultLimit=20`, `maxLimit=50`, and `snippetLength=160`. Maximum maxLimit is 100; defaultLimit must be 1–50 and no greater than maxLimit; snippetLength is 40–1000. Request limit is a positive safe integer no greater than maxLimit; offset is 0–1,000,000; afterId is a positive safe integer. A non-zero offset and afterId cannot be combined. Results include `returned`, `offset`, `limit`, `hasMore`, and deprecated `nextAfterId`. Ranked pagination uses offset; the ID-based `afterId` filter is not a ranked cursor.
 
 ## 4. Japanese index and Worker
 
