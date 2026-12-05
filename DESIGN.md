@@ -27,8 +27,10 @@ The parser trims terms and rejects empty terms, invalid shapes, cyclic/shared ob
 
 - 1–2 Unicode code points use literal `instr()` substring matching.
 - Terms of 3 or more code points use the source database's FTS5 trigram index.
-- When Japanese search is available, Vaporetto token alternatives are OR-ed with the standard predicate for each ordinary term.
-- Japanese token alternatives within a term use OR.
+- When Japanese search is available, the standard predicate is combined with the Japanese predicate for each ordinary term.
+- Every Vaporetto token for an ordinary term must match; a single matching token is not sufficient.
+- Results are ranked by the number of positive query terms found as contiguous, case-insensitive OCR substrings, then by reviewed status (reviewed first), then by ID ascending. Only reviewed=0 is unreviewed; NULL and non-zero values receive the reviewed preference.
+- Offset pagination operates on this deterministic relevance order. The legacy afterId keyset remains ID-based and should not be used to page relevance-ranked results; use offset pagination instead.
 - AST-level AND/OR/NOT is compiled into one SQL expression and evaluated against eligible source rows. NOT is not a candidate-only post-filter.
 - User input is parameter-bound; it is not concatenated into SQL or FTS syntax.
 
@@ -40,7 +42,7 @@ The parser trims terms and rejects empty terms, invalid shapes, cyclic/shared ob
 
 The source connection must contain `source_images` and an external-content FTS5 table `images_fts` mapped to `source_images` with `content_rowid='id'`. OCR-SEARCH validates compatibility but does not create or maintain this schema.
 
-Public hits expose `id`, `label`, `fileName`, `reviewed`, and `snippet`; label maps to `file_path`, and fileName maps to `file_name`. Results are hydrated from the live source connection and sorted by `id ASC`.
+Public hits expose `id`, `label`, `fileName`, `reviewed`, and `snippet`; label maps to `file_path`, and fileName maps to `file_name`. Results are hydrated from the live source connection and ordered by relevance score, reviewed preference, and ID ascending.
 
 Reviewed semantics are fail-closed: only numeric zero is unreviewed; NULL and non-zero values are treated as reviewed. The optional reviewed filter applies to the complete query expression.
 
