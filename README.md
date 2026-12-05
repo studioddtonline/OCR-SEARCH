@@ -86,7 +86,7 @@ type QueryNode =
 - Term length: 500 Unicode code points after trimming.
 - Empty terms, cyclic/shared node objects, and NOT-only expressions are rejected.
 
-Ordinary terms of 1–2 code points use literal substring matching; terms of 3 or more use the trigram FTS5 index. When Japanese search is active, its token alternatives are OR-ed with the standard predicate for each ordinary term. AST Boolean operators are evaluated together in SQL.
+Ordinary terms of 1–2 code points use literal substring matching; terms of 3 or more use the trigram FTS5 index. When Japanese search is active, all Vaporetto tokens for an ordinary term must match in the Japanese index; a single-token partial match is insufficient. Results rank by contiguous positive-term matches, then reviewed status, then ID ascending. AST Boolean operators are evaluated together in SQL.
 
 A phrase term is expressed as `{ type: "term", value: "猫 犬", match: "phrase" }`. Vaporetto tokenizes it and FTS5 matches the ordered adjacent sequence. It is not proximity search, an AND of independent terms, or a query-string quoting convention.
 
@@ -103,7 +103,7 @@ A phrase term is expressed as `{ type: "term", value: "猫 犬", match: "phrase"
 
 Defaults: `defaultLimit=20`, `maxLimit=50`, `snippetLength=160`. `maxLimit` may be up to 100; `defaultLimit` must be 1–50 and no greater than maxLimit; snippet length must be 40–1000.
 
-The result contains `results`, `returned`, `offset`, `limit`, and `nextAfterId`. Each hit contains `id`, `label`, `fileName`, `reviewed`, and `snippet`. Results are ordered by `id ASC`. `nextAfterId` is the last returned ID when another page may exist, otherwise `null`.
+The result contains `results`, `returned`, `offset`, `limit`, and `nextAfterId`. Each hit contains `id`, `label`, `fileName`, `reviewed`, and `snippet`. Results are ordered by relevance, reviewed status, then `id ASC`. Use `offset` for pages in ranked order. `afterId` remains a legacy ID-based filter and is not suitable for relevance-ranked pagination.
 
 `OcrSearch.close()` does not close the supplied `DatabaseSync`; the consumer must close it.
 
