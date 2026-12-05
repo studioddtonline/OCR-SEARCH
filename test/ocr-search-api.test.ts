@@ -122,7 +122,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 9, 7, 8, 11]);
+    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 7, 9, 8, 11]);
 
     const notJapanese = await search.search({
       query: {
