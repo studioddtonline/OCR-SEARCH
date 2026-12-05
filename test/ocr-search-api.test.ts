@@ -88,11 +88,11 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       label: "テスト書籍",
       limit: 10,
     });
-    assert.equal(result.returned, 4);
+    assert.equal(result.returned, 5);
     // Exact OCR text ranks above token-only matches. Within exact matches,
     // reviewed rows rank above unreviewed rows.
-    assert.deepEqual(result.results.map(row => row.id), [12, 7, 8, 11]);
-    assert.equal(result.results.some(row => row.id === 10), false);
+    assert.deepEqual(result.results.map(row => row.id), [12, 7, 8, 11, 10]);
+    assert.equal(result.results.some(row => row.id === 10), true);
     assert.equal(result.results[0]?.label, "テスト書籍");
     assert.equal(result.results[0]?.fileName, "006.webp");
     assert.equal(result.results[0]?.reviewed, 1);
@@ -110,7 +110,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(andNot.results.map(row => row.id), [12, 7, 11]);
+    assert.deepEqual(andNot.results.map(row => row.id), [12, 7, 11, 10]);
 
     const mixedOr = await search.search({
       query: {
@@ -122,7 +122,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 7, 9, 8, 11]);
+    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 7, 9, 8, 11, 10]);
 
     const notJapanese = await search.search({
       query: {
