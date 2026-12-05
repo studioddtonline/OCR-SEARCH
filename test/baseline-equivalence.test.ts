@@ -47,10 +47,13 @@ test("extracted standard search matches the pinned source implementation exactly
         });
         const positiveTerms = [...new Set(extractPositiveTerms(parseSearchQuery(query.query)))];
         const rankedRows = [...sourceRows.results].sort((left, right) => {
-          const score = (row: typeof left) => positiveTerms.reduce(
-            (total, term) => total + (row.snippet.toLocaleLowerCase().includes(term.toLocaleLowerCase()) ? 300 : 0),
-            0,
-          );
+          const score = (row: typeof left) => {
+            const text = String(sourceDb.prepare("SELECT ocr_text FROM source_images WHERE id = ?").get(row.id)?.ocr_text ?? "").toLowerCase();
+            return positiveTerms.reduce(
+              (total, term) => total + (text.includes(term.toLowerCase()) ? 300 : 0),
+              0,
+            );
+          };
           const reviewedRank = (row: typeof left) => row.reviewed !== 0 ? 1 : 0;
           return score(right) - score(left) ||
             reviewedRank(right) - reviewedRank(left) ||
