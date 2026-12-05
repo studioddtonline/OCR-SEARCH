@@ -282,3 +282,32 @@ test("phrase search does not retry without the Japanese index after SQL failure"
     db.close();
   }
 });
+
+
+test("relevance ranking prefers exact matches, then reviewed rows, with stable offset pages", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(resolve(root, "test/fixtures/ocr-search-schema.sql"), "utf8"));
+  const insert = db.prepare(
+    "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
+  );
+  insert.run(1, "Book", "001.webp", "押井守健在", 0);
+  insert.run(2, "Book", "002.webp", "押井守健在", 1);
+  insert.run(3, "Book", "003.webp", "押井守健在", null);
+  insert.run(4, "Book", "004.webp", "押井守", 1);
+  db.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
+  const repository = new StandardSearchRepository(db);
+  try {
+    const first = await repository.search({ query: "押井守健在", limit: 1, offset: 0 });
+    const second = await repository.search({ query: "押井守健在", limit: 1, offset: 1 });
+    const third = await repository.search({ query: "押井守健在", limit: 1, offset: 2 });
+    assert.deepEqual(first.results.map(row => row.id), [2]);
+    assert.deepEqual(second.results.map(row => row.id), [3]);
+    assert.deepEqual(third.results.map(row => row.id), [1]);
+    assert.equal(first.nextAfterId, 2);
+    assert.equal(second.nextAfterId, 3);
+    assert.equal(third.nextAfterId, null);
+  } finally {
+    repository.close();
+    db.close();
+  }
+});
