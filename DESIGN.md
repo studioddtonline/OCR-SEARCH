@@ -29,7 +29,7 @@ The parser trims terms and rejects empty terms, invalid shapes, cyclic/shared ob
 - Terms of 3 or more code points use the source database's FTS5 trigram index.
 - When Japanese search is available, the standard predicate is combined with the Japanese predicate for each ordinary term.
 - Every Vaporetto token for an ordinary term must match; a single matching token is not sufficient.
-- Per positive term, ranking awards 300 points for a contiguous OCR substring, 200 for an ordered adjacent Vaporetto token phrase, and 100 when all Vaporetto tokens match without adjacency. Term scores are summed. Reviewed rows (`reviewed IS NOT 0`, including NULL) then rank ahead of unreviewed rows, with ID ascending as the stable final tie-breaker. Only reviewed=0 is unreviewed; NULL and non-zero values receive the reviewed preference.
+- Per positive term, ranking awards 400 points for a contiguous OCR substring, 200 for an ordered adjacent Vaporetto token phrase, and 100 when all Vaporetto tokens match without adjacency. Term scores are summed. Reviewed rows (`reviewed IS NOT 0`, including NULL) then rank ahead of unreviewed rows, with ID ascending as the stable final tie-breaker. Only reviewed=0 is unreviewed; NULL and non-zero values receive the reviewed preference.
 - Offset pagination operates on this deterministic relevance order. The legacy afterId keyset remains ID-based and should not be used to page relevance-ranked results; use offset pagination instead.
 - AST-level AND/OR/NOT is compiled into one SQL expression and evaluated against eligible source rows. NOT is not a candidate-only post-filter.
 - User input is parameter-bound; it is not concatenated into SQL or FTS syntax.
