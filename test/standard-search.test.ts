@@ -303,6 +303,9 @@ test("relevance ranking prefers exact matches, then reviewed rows, with stable o
     assert.deepEqual(first.results.map(row => row.id), [2]);
     assert.deepEqual(second.results.map(row => row.id), [3]);
     assert.deepEqual(third.results.map(row => row.id), [1]);
+    assert.equal(first.hasMore, true);
+    assert.equal(second.hasMore, true);
+    assert.equal(third.hasMore, false);
     assert.equal(first.nextAfterId, 2);
     assert.equal(second.nextAfterId, 3);
     assert.equal(third.nextAfterId, null);
