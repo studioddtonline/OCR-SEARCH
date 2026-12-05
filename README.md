@@ -103,7 +103,7 @@ A phrase term is expressed as `{ type: "term", value: "猫 犬", match: "phrase"
 
 Defaults: `defaultLimit=20`, `maxLimit=50`, `snippetLength=160`. `maxLimit` may be up to 100; `defaultLimit` must be 1–50 and no greater than maxLimit; snippet length must be 40–1000.
 
-The result contains `results`, `returned`, `offset`, `limit`, and `nextAfterId`. Each hit contains `id`, `label`, `fileName`, `reviewed`, and `snippet`. Results are ordered by relevance, reviewed status, then `id ASC`. Use `offset` for pages in ranked order. `afterId` remains a legacy ID-based filter and is not suitable for relevance-ranked pagination.
+The result contains `results`, `returned`, `offset`, `limit`, `hasMore`, and the deprecated `nextAfterId` field. Each hit contains `id`, `label`, `fileName`, `reviewed`, and `snippet`. Results are ordered by relevance, reviewed status, then `id ASC`. Use `offset` for pages in ranked order and `hasMore` to determine whether another page exists. `afterId` and `nextAfterId` remain for compatibility but are not suitable for relevance-ranked pagination.
 
 `OcrSearch.close()` does not close the supplied `DatabaseSync`; the consumer must close it.
 
