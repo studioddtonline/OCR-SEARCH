@@ -1,4 +1,4 @@
-# OCR-SEARCH architecture (v0.6.0)
+# OCR-SEARCH architecture (v0.7.0 development)
 
 This document describes the current implementation. The fixed extraction source and its historical test inventory are documented in the [regression baseline](https://github.com/studioddtonline/OCR-SEARCH/blob/main/docs/regression-baseline.md).
 
