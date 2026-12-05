@@ -27,6 +27,8 @@ export interface StandardSearchResult {
   returned: number;
   offset: number;
   limit: number;
+  hasMore: boolean;
+  /** @deprecated Use offset pagination; relevance-ranked results are not ID-keyset ordered. */
   nextAfterId: number | null;
 }
 const MAX_PREPARED_STATEMENTS = 64;
@@ -168,7 +170,42 @@ export class StandardSearchRepository {
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
     const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
-    const params: Array<string | number> = [...compiled.params];
+    const relevanceParts: string[] = [];
+    const relevanceParams: string[] = [];
+    for (const term of terms) {
+      const scoreParts = [
+        "(CASE WHEN instr(lower(COALESCE(si.ocr_text, '')), lower(?)) > 0 THEN 400 ELSE 0 END)",
+      ];
+      relevanceParams.push(term);
+      const tokens = japaneseMatches.get(term) ?? [];
+      if (tokens.length > 0) {
+        const uniqueTokens = [...new Set(tokens)];
+        const phrase = `"${tokens.join(" ").replaceAll('"', '""')}"`;
+        const allTokens = uniqueTokens.map(token => `"${token.replaceAll('"', '""')}"`).join(" AND ");
+        scoreParts.push("(CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 200 ELSE 0 END)");
+        relevanceParams.push(phrase);
+        scoreParts.push("(CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 100 ELSE 0 END)");
+        relevanceParams.push(allTokens);
+
+        // Partial token matches remain candidates, but their combined score is
+        // capped below the all-token score and is zero when every token matches.
+        const partialChecks = uniqueTokens.map(() =>
+          "CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 1 ELSE 0 END"
+        );
+        scoreParts.push(`(CASE WHEN NOT (si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?)) THEN (99.0 / ${uniqueTokens.length}) * (${partialChecks.join(" + ")}) ELSE 0 END)`);
+        relevanceParams.push(
+          allTokens,
+          ...uniqueTokens.map(token => `"${token.replaceAll('"', '""')}"`),
+        );
+      }
+      relevanceParts.push(`(${scoreParts.join(" + ")})`);
+    }
+    const relevanceSql = relevanceParts.length ? relevanceParts.join(" + ") : "0";
+    // Bind order follows SQL lexical order: SELECT score, WHERE predicates, LIMIT/OFFSET.
+    const params: Array<string | number> = [
+      ...relevanceParams,
+      ...compiled.params,
+    ];
     if (request.label !== undefined) { clauses.push("si.file_path = ?"); params.push(request.label); }
     if (request.reviewed !== undefined) clauses.push(reviewedSqlPredicate("si.reviewed", request.reviewed));
     if (request.afterId !== undefined) { clauses.push("si.id > ?"); params.push(request.afterId); }
@@ -177,10 +214,12 @@ export class StandardSearchRepository {
     if (request.afterId === undefined) params.push(offset);
 
     const sql = `
-        SELECT si.id, si.file_path, si.file_name, si.reviewed, si.ocr_text
+        SELECT si.id, si.file_path, si.file_name, si.reviewed, si.ocr_text,
+          (${relevanceSql}) AS relevance_score,
+          CASE WHEN si.reviewed IS NOT 0 THEN 1 ELSE 0 END AS reviewed_rank
         FROM source_images AS si
         WHERE ${clauses.join(" AND ")}
-        ORDER BY si.id ASC
+        ORDER BY relevance_score DESC, reviewed_rank DESC, si.id ASC
         LIMIT ? ${offsetClause}
       `;
     const databaseStarted = execution?.diagnostics ? performance.now() : 0;
@@ -210,7 +249,7 @@ export class StandardSearchRepository {
     }));
     execution?.diagnostics?.setCounts({ returned: results.length });
     return {
-      results, returned: results.length, offset, limit,
+      results, returned: results.length, offset, limit, hasMore,
       nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
     };
   }

@@ -7,7 +7,7 @@ OCR-SEARCH は、OCR データベース向けの Node.js 検索 package です�
 - 固定された抽出元の回帰基準: [regression-baseline.md](https://github.com/studioddtonline/OCR-SEARCH/blob/main/docs/regression-baseline.md)
 - 現行テスト構成と CI: [regression-test-matrix.md](https://github.com/studioddtonline/OCR-SEARCH/blob/main/docs/regression-test-matrix.md)
 
-## v0.6.0 の主な仕様
+## v0.7.0 開発版の主な仕様
 
 - `OcrSearch.search()` が標準検索と日本語検索を統合する。
 - `term` / `and` / `or` / `not` の AST で Boolean 条件を表現する。
@@ -16,7 +16,7 @@ OCR-SEARCH は、OCR データベース向けの Node.js 検索 package です�
 - `japanese.required: true` は日本語検索を必須にし、初期化・tokenizer・Worker 障害時の fallback を禁止する。
 - `ready()` と `getJapaneseStatus()` で日本語 Worker の readiness/status を確認できる。
 - request-scoped diagnostics は既定で無効。呼び出し単位で `summary` / `detail` を opt-in できる。
-- 結果は live source DB から取得し、ID 昇順。異なる検索方式の score は混在させない。
+- 結果は live source DB から取得し、relevance score、Reviewed 優先、ID 昇順で並べる。標準検索と日本語検索で独立した BM25 score は混在させない。
 - `reviewed=0` のみ未レビュー。NULL と 0 以外はレビュー済み扱い。
 - caller-owned `DatabaseSync` の open / close は consumer が所有する。
 
@@ -86,7 +86,7 @@ type QueryNode =
 - Term length: 500 Unicode code points after trimming.
 - Empty terms, cyclic/shared node objects, and NOT-only expressions are rejected.
 
-Ordinary terms of 1–2 code points use literal substring matching; terms of 3 or more use the trigram FTS5 index. When Japanese search is active, its token alternatives are OR-ed with the standard predicate for each ordinary term. AST Boolean operators are evaluated together in SQL.
+Ordinary terms of 1–2 code points use literal substring matching; terms of 3 or more use the trigram FTS5 index. When Japanese search is active, an ordinary term matches the standard OCR predicate or any Vaporetto token in the Japanese index, so partial-token candidates are retained. Ranking distinguishes match strength: 400 for a contiguous OCR substring, 200 for an ordered adjacent token phrase, 100 for all tokens matching without adjacency, and a proportional partial-token score up to 99. Partial-token points are suppressed when all tokens match. Reviewed rows rank ahead of unreviewed rows within the same relevance score, followed by ID ascending. AST Boolean operators are evaluated together in SQL.
 
 A phrase term is expressed as `{ type: "term", value: "猫 犬", match: "phrase" }`. Vaporetto tokenizes it and FTS5 matches the ordered adjacent sequence. It is not proximity search, an AND of independent terms, or a query-string quoting convention.
 
@@ -103,7 +103,7 @@ A phrase term is expressed as `{ type: "term", value: "猫 犬", match: "phrase"
 
 Defaults: `defaultLimit=20`, `maxLimit=50`, `snippetLength=160`. `maxLimit` may be up to 100; `defaultLimit` must be 1–50 and no greater than maxLimit; snippet length must be 40–1000.
 
-The result contains `results`, `returned`, `offset`, `limit`, and `nextAfterId`. Each hit contains `id`, `label`, `fileName`, `reviewed`, and `snippet`. Results are ordered by `id ASC`. `nextAfterId` is the last returned ID when another page may exist, otherwise `null`.
+The result contains `results`, `returned`, `offset`, `limit`, `hasMore`, and the deprecated `nextAfterId` field. Each hit contains `id`, `label`, `fileName`, `reviewed`, and `snippet`. Results are ordered by relevance, reviewed status, then `id ASC`. Use `offset` for pages in ranked order and `hasMore` to determine whether another page exists. `afterId` and `nextAfterId` remain for compatibility but are not suitable for relevance-ranked pagination.
 
 `OcrSearch.close()` does not close the supplied `DatabaseSync`; the consumer must close it.
 

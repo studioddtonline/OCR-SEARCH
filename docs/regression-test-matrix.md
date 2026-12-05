@@ -37,7 +37,7 @@ The fixed extraction source is OCR-MCP-SERVER commit `d9f23b0a7870ea267670bcf272
 - Snippet length 40–1000 (default 160).
 - Request limit is a positive safe integer no greater than maxLimit.
 - Offset is 0–1,000,000. afterId is a positive safe integer and cannot be combined with a non-zero offset.
-- Results are ordered by source ID ascending; nextAfterId is null when there is no next page.
+- Results are ordered by relevance, reviewed preference, and ID; offset pagination reports `hasMore`.
 
 ### Japanese availability and Worker
 

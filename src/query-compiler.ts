@@ -38,7 +38,7 @@ export function compileQuery(
       }
       const standard = compileTerm(node.value);
       if (tokens.length === 0) return standard;
-      const match = tokens.map(quoteFts5Token).join(" OR ");
+      const match = [...new Set(tokens)].map(quoteFts5Token).join(" OR ");
       return {
         sql: `((${standard.sql}) OR si.id IN (
           SELECT rowid
