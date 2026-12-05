@@ -54,7 +54,8 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
   insert.run(8, "テスト書籍", "002.webp", "forbidden", 1);
   insert.run(9, "テスト書籍", "003.webp", "standard-only phrase", 1);
   insert.run(10, "テスト書籍", "004.webp", "partial-token-only", 1);
-  insert.run(12, "テスト書籍", "005.webp", fixture.query, 1);
+  insert.run(11, "テスト書籍", "005.webp", "non-adjacent-token-only", 1);
+  insert.run(12, "テスト書籍", "006.webp", fixture.query, 1);
   database.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
   const indexDb = new DatabaseSync(indexPath);
   try {
@@ -66,7 +67,9 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
     insertJapanese.run(8, fixture.queryTokens.join(" "));
     insertDocument.run(10, "テスト書籍", "004.webp", 1, "partial-token-only");
     insertJapanese.run(10, fixture.queryTokens[0]);
-    insertDocument.run(12, "テスト書籍", "005.webp", 1, fixture.query);
+    insertDocument.run(11, "テスト書籍", "005.webp", 1, "non-adjacent-token-only");
+    insertJapanese.run(11, [...fixture.queryTokens].reverse().join(" "));
+    insertDocument.run(12, "テスト書籍", "006.webp", 1, fixture.query);
     insertJapanese.run(12, fixture.queryTokens.join(" "));
     assert.ok(fixture.queryTokens.length > 1, "fixture query must tokenize into multiple terms");
   } finally {
@@ -86,10 +89,10 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       reviewed: true,
       limit: 10,
     });
-    assert.equal(result.returned, 3);
+    assert.equal(result.returned, 4);
     // Exact OCR text ranks above token-only matches. Within exact matches,
     // reviewed rows rank above unreviewed rows.
-    assert.deepEqual(result.results.map(row => row.id), [12, 7, 8]);
+    assert.deepEqual(result.results.map(row => row.id), [12, 7, 8, 11]);
     assert.equal(result.results.some(row => row.id === 10), false);
     assert.equal(result.results[0]?.label, "テスト書籍");
     assert.equal(result.results[0]?.fileName, "001.webp");
@@ -120,7 +123,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(mixedOr.results.map(row => row.id), [9, 12, 7, 8]);
+    assert.deepEqual(mixedOr.results.map(row => row.id), [9, 12, 7, 8, 11]);
 
     const notJapanese = await search.search({
       query: {
