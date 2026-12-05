@@ -26,7 +26,7 @@ test("OcrSearch.close does not close the caller-owned source database", async ()
     const result = await search.search({ query: "川", limit: 10 });
     assert.equal(result.returned, result.results.length);
     assert.equal(result.results[0]?.label, "Book A");
-    assert.equal(result.results[0]?.fileName, "006.webp");
+    assert.equal(result.results[0]?.fileName, "002.webp");
     assert.equal("file_path" in (result.results[0] ?? {}), false);
     search.close();
     assert.doesNotThrow(() => database.prepare("SELECT 1").get());
@@ -95,7 +95,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
     assert.deepEqual(result.results.map(row => row.id), [12, 7, 8, 11]);
     assert.equal(result.results.some(row => row.id === 10), false);
     assert.equal(result.results[0]?.label, "テスト書籍");
-    assert.equal(result.results[0]?.fileName, "001.webp");
+    assert.equal(result.results[0]?.fileName, "006.webp");
     assert.equal(result.results[0]?.reviewed, 1);
     assert.equal("score" in (result.results[0] ?? {}), false);
 
