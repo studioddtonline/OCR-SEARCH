@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.0 (unreleased)
+
+### Changed
+
+- Ordinary Japanese terms require all Vaporetto tokens instead of accepting any one token, preventing partial-token false positives.
+- Search results rank by contiguous positive-term matches, then reviewed status (with NULL treated as reviewed), then ID ascending.
+- Ranked result pages should use offset pagination; the legacy ID-based `afterId` filter is retained for compatibility but is not a ranked keyset cursor.
+
+
 Notable changes to OCR-SEARCH are recorded here. Versions are released from the matching `v<version>` Git tag.
 
 ## 0.6.0
