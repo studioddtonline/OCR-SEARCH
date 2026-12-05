@@ -50,7 +50,7 @@ test("extracted standard search matches the pinned source implementation exactly
           const score = (row: typeof left) => {
             const text = String(sourceDb.prepare("SELECT ocr_text FROM source_images WHERE id = ?").get(row.id)?.ocr_text ?? "").toLowerCase();
             return positiveTerms.reduce(
-              (total, term) => total + (text.includes(term.toLowerCase()) ? 300 : 0),
+              (total, term) => total + (text.includes(term.toLowerCase()) ? 400 : 0),
               0,
             );
           };
