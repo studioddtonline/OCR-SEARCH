@@ -189,12 +189,14 @@ export class StandardSearchRepository {
 
         // Partial token matches remain candidates, but their combined score is
         // capped below the all-token score and is zero when every token matches.
-        const partialChecks = uniqueTokens.map(token => {
-          relevanceParams.push(`"${token.replaceAll('"', '""')}"`);
-          return "CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 1 ELSE 0 END";
-        });
+        const partialChecks = uniqueTokens.map(() =>
+          "CASE WHEN si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?) THEN 1 ELSE 0 END"
+        );
         scoreParts.push(`(CASE WHEN NOT (si.id IN (SELECT rowid FROM ocr_search_japanese.japanese_fts WHERE japanese_fts MATCH ?)) THEN (99.0 / ${uniqueTokens.length}) * (${partialChecks.join(" + ")}) ELSE 0 END)`);
-        relevanceParams.splice(relevanceParams.length - uniqueTokens.length, 0, allTokens);
+        relevanceParams.push(
+          allTokens,
+          ...uniqueTokens.map(token => `"${token.replaceAll('"', '""')}"`),
+        );
       }
       relevanceParts.push(`(${scoreParts.join(" + ")})`);
     }
