@@ -74,13 +74,13 @@ type QueryNode =
   | { type: "not"; node: QueryNode };
 ```
 
-- Ordinary term: standard substring/trigram predicate combined with the Japanese FTS5 predicate when Japanese search is available. All Vaporetto tokens for that term must match; matching only one token is not sufficient.
+- Ordinary term: standard substring/trigram predicate OR a Japanese FTS5 match for any Vaporetto token. Partial-token candidates are included rather than discarded; AST-level AND/OR/NOT still controls Boolean composition.
 - Phrase term (`match: "phrase"`): Japanese FTS5 only; Vaporetto tokens are matched as an ordered adjacent phrase.
 - AND: every child condition must match.
 - OR: at least one child condition must match.
 - NOT: negates its child condition in the same SQL expression over eligible source rows.
 
-A phrase term requires an available Japanese index and tokenizer even if the instance is in optional mode. It never falls back to standard-only search. It is not proximity matching and does not skip intervening lexical tokens. Token order is significant. A phrase term that produces no searchable tokens is rejected. There is no quote-based phrase parser for string queries. Per positive term, contiguous OCR text scores 400, an ordered adjacent Vaporetto token phrase scores 200, and all tokens matching without adjacency scores 100. Scores are summed; reviewed rows (including NULL) rank ahead of unreviewed rows within the same score, followed by ID ascending. Offset pagination follows this stable ranked order.
+A phrase term requires an available Japanese index and tokenizer even if the instance is in optional mode. It never falls back to standard-only search. It is not proximity matching and does not skip intervening lexical tokens. Token order is significant. A phrase term that produces no searchable tokens is rejected. There is no quote-based phrase parser for string queries. Per positive term, contiguous OCR text scores 400, an ordered adjacent Vaporetto token phrase scores 200, and all tokens matching without adjacency scores 100. If only some distinct tokens match, their proportional score ranges from 1 to 99; this partial score is suppressed when all tokens match. Scores are summed; reviewed rows (including NULL) rank ahead of unreviewed rows within the same score, followed by ID ascending. Offset pagination follows this stable ranked order.
 
 AST limits: depth 8, 32 nodes, 2–16 children for AND/OR, and 500 Unicode code points per term. Empty terms, cyclic/shared node objects, and NOT-only expressions are rejected.
 
