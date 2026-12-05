@@ -5,7 +5,7 @@
 ### Changed
 
 - Ordinary Japanese terms require all Vaporetto tokens instead of accepting any one token, preventing partial-token false positives.
-- Per positive term, ranking awards 300 points for a contiguous OCR substring, 200 for an ordered adjacent Vaporetto token phrase, and 100 when all Vaporetto tokens match without adjacency. Term scores are summed; reviewed rows (including NULL) then rank ahead of unreviewed rows, followed by ID ascending.
+- Per positive term, ranking awards 400 points for a contiguous OCR substring, 200 for an ordered adjacent Vaporetto token phrase, and 100 when all Vaporetto tokens match without adjacency. Term scores are summed; reviewed rows (including NULL) then rank ahead of unreviewed rows, followed by ID ascending.
 - Ranked result pages use offset pagination and the new `hasMore` result flag. The legacy ID-based `afterId` filter and `nextAfterId` field remain for compatibility but are not ranked keyset pagination.
 
 
