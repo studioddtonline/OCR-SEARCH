@@ -286,7 +286,7 @@ test("phrase search does not retry without the Japanese index after SQL failure"
 
 test("relevance ranking prefers exact matches, then reviewed rows, with stable offset pages", async () => {
   const db = new DatabaseSync(":memory:");
-  db.exec(readFileSync(resolve(root, "test/fixtures/ocr-search-schema.sql"), "utf8"));
+  db.exec(readFileSync(resolve(root, "test/fixtures/ocr-search-schema-nullable-reviewed.sql"), "utf8"));
   const insert = db.prepare(
     "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
   );
