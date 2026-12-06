@@ -26,7 +26,7 @@ test("OcrSearch.close does not close the caller-owned source database", async ()
     const result = await search.search({ query: "川", limit: 10 });
     assert.equal(result.returned, result.results.length);
     assert.equal(result.results[0]?.label, "Book A");
-    assert.equal(result.results[0]?.fileName, "001.webp");
+    assert.equal(result.results[0]?.fileName, "002.webp");
     assert.equal("file_path" in (result.results[0] ?? {}), false);
     search.close();
     assert.doesNotThrow(() => database.prepare("SELECT 1").get());
@@ -50,16 +50,28 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
   const insert = database.prepare(
     "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
   );
-  insert.run(7, "テスト書籍", "001.webp", "この本文には検索語が含まれていない。", 1);
+  insert.run(7, "テスト書籍", "001.webp", fixture.query, 0);
   insert.run(8, "テスト書籍", "002.webp", "forbidden", 1);
   insert.run(9, "テスト書籍", "003.webp", "standard-only phrase", 1);
+  insert.run(10, "テスト書籍", "004.webp", "partial-token-only", 1);
+  insert.run(11, "テスト書籍", "005.webp", "non-adjacent-token-only", 1);
+  insert.run(12, "テスト書籍", "006.webp", fixture.query, 1);
   database.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
   const indexDb = new DatabaseSync(indexPath);
   try {
-    indexDb.prepare(
+    const insertDocument = indexDb.prepare(
       "INSERT INTO japanese_documents (source_id, file_path, file_name, reviewed, ocr_text) VALUES (?, ?, ?, ?, ?)",
-    ).run(8, "テスト書籍", "002.webp", 1, "index-only Japanese document");
-    indexDb.prepare("INSERT INTO japanese_fts(rowid, search_text) VALUES (?, ?)").run(8, fixture.queryTokens.join(" "));
+    );
+    const insertJapanese = indexDb.prepare("INSERT INTO japanese_fts(rowid, search_text) VALUES (?, ?)");
+    insertDocument.run(8, "テスト書籍", "002.webp", 1, "index-only Japanese document");
+    insertJapanese.run(8, fixture.queryTokens.join(" "));
+    insertDocument.run(10, "テスト書籍", "004.webp", 1, "partial-token-only");
+    insertJapanese.run(10, fixture.queryTokens[0]!);
+    insertDocument.run(11, "テスト書籍", "005.webp", 1, "non-adjacent-token-only");
+    insertJapanese.run(11, [...fixture.queryTokens].reverse().join(" "));
+    insertDocument.run(12, "テスト書籍", "006.webp", 1, fixture.query);
+    insertJapanese.run(12, fixture.queryTokens.join(" "));
+    assert.ok(fixture.queryTokens.length > 1, "fixture query must tokenize into multiple terms");
   } finally {
     indexDb.close();
   }
@@ -74,13 +86,15 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
     const result = await search.search({
       query: { type: "term", value: fixture.query },
       label: "テスト書籍",
-      reviewed: true,
       limit: 10,
     });
-    assert.equal(result.returned, 2);
-    assert.deepEqual(result.results.map(row => row.id), [7, 8]);
+    assert.equal(result.returned, 5);
+    // Exact OCR text ranks above token-only matches. Within exact matches,
+    // reviewed rows rank above unreviewed rows.
+    assert.deepEqual(result.results.map(row => row.id), [12, 7, 8, 11, 10]);
+    assert.equal(result.results.some(row => row.id === 10), true);
     assert.equal(result.results[0]?.label, "テスト書籍");
-    assert.equal(result.results[0]?.fileName, "001.webp");
+    assert.equal(result.results[0]?.fileName, "006.webp");
     assert.equal(result.results[0]?.reviewed, 1);
     assert.equal("score" in (result.results[0] ?? {}), false);
 
@@ -96,7 +110,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(andNot.results.map(row => row.id), [7]);
+    assert.deepEqual(andNot.results.map(row => row.id), [12, 7, 11, 10]);
 
     const mixedOr = await search.search({
       query: {
@@ -108,7 +122,7 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
       },
       limit: 10,
     });
-    assert.deepEqual(mixedOr.results.map(row => row.id), [7, 8, 9]);
+    assert.deepEqual(mixedOr.results.map(row => row.id), [12, 7, 9, 8, 11, 10]);
 
     const notJapanese = await search.search({
       query: {
@@ -261,7 +275,7 @@ test("root API exposes one search request/result contract and shared errors", as
 test("package root exports the unified search types", () => {
   const request: SearchRequest = { query: "東京" };
   const options: SearchOptions = { database: createStandardSearchFixture("keyset-pagination") };
-  const result: SearchResult = { results: [], returned: 0, offset: 0, limit: 10, nextAfterId: null };
+  const result: SearchResult = { results: [], returned: 0, offset: 0, limit: 10, hasMore: false, nextAfterId: null };
   assert.equal(request.query, "東京");
   assert.ok(options.database);
   options.database.close();

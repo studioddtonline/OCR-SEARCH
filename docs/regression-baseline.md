@@ -33,7 +33,7 @@
 
 `src/features/ocr/repository.test.ts` のうち、次の挙動をOCR-SEARCH側で固定する。
 
-1. keyset cursorによる複数ページ検索、ID昇順、最終ページの `nextAfterId: null`。
+1. offsetによる複数ページ検索、関連度順、最終ページの `hasMore: false`。
 2. 1〜2 Unicode code pointsのliteral substring検索とkeyset pagination。日本語1文字が長い文字列の内部に現れるケースを含む。
 3. AND / OR / NOT / nested boolean ASTの結果ID。
 4. nested ASTとlabel / reviewed filter / paginationの組み合わせ。
@@ -107,7 +107,7 @@ Zod schema、MCP JSON Schema、tool名、MCP result envelopeはOCR-SEARCHのAPI�
 同一SQLite fixture DB（同一行・同一ID・同一FTS index）と同一query/optionsを使い、抽出前のOCR-MCP-SERVER基準実装と抽出後のOCR-SEARCHで以下を比較する。
 
 - result IDの集合と順序
-- `returned`、`limit`、`offset`、`nextAfterId`
+- `returned`、`limit`、`offset`、`hasMore`
 - `file_path` / `file_name` / `reviewed`
 - snippetの完全一致（省略記号、強調、長さを含む）
 - reviewed / label filterの結果

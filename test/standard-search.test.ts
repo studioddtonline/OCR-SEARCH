@@ -282,3 +282,76 @@ test("phrase search does not retry without the Japanese index after SQL failure"
     db.close();
   }
 });
+
+
+test("relevance ranking prefers exact matches, then reviewed rows, with stable offset pages", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(resolve(root, "test/fixtures/ocr-search-schema-nullable-reviewed.sql"), "utf8"));
+  const insert = db.prepare(
+    "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
+  );
+  insert.run(1, "Book", "001.webp", "押井守健在", 0);
+  insert.run(2, "Book", "002.webp", "押井守健在", 1);
+  insert.run(3, "Book", "003.webp", "押井守健在", null);
+  insert.run(4, "Book", "004.webp", "押井守", 1);
+  db.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
+  const repository = new StandardSearchRepository(db);
+  try {
+    const first = await repository.search({ query: "押井守健在", limit: 1, offset: 0 });
+    const second = await repository.search({ query: "押井守健在", limit: 1, offset: 1 });
+    const third = await repository.search({ query: "押井守健在", limit: 1, offset: 2 });
+    assert.deepEqual(first.results.map(row => row.id), [2]);
+    assert.deepEqual(second.results.map(row => row.id), [3]);
+    assert.deepEqual(third.results.map(row => row.id), [1]);
+    assert.equal(first.hasMore, true);
+    assert.equal(second.hasMore, true);
+    assert.equal(third.hasMore, false);
+    assert.equal(first.nextAfterId, 2);
+    assert.equal(second.nextAfterId, 3);
+    assert.equal(third.nextAfterId, null);
+  } finally {
+    repository.close();
+    db.close();
+  }
+});
+
+
+test("Japanese ordinary terms include partial-token candidates below stronger matches", async () => {
+  const db = new DatabaseSync(":memory:");
+  db.exec(readFileSync(resolve(root, "test/fixtures/ocr-search-schema.sql"), "utf8"));
+  const insert = db.prepare(
+    "INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)",
+  );
+  insert.run(1, "Book", "001.webp", "押井守健在", 0);
+  insert.run(2, "Book", "002.webp", "押井守、健在", 0);
+  insert.run(3, "Book", "003.webp", "押井守の別記事で健在", 0);
+  insert.run(4, "Book", "004.webp", "押井守について", 1);
+  insert.run(5, "Book", "005.webp", "健在と記されている", 1);
+  insert.run(6, "Book", "006.webp", "無関係な文章", 1);
+  db.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
+  db.exec("ATTACH DATABASE ':memory:' AS ocr_search_japanese");
+  db.exec("CREATE VIRTUAL TABLE ocr_search_japanese.japanese_fts USING fts5(tokens, tokenize='unicode61')");
+  const insertTokens = db.prepare(
+    "INSERT INTO ocr_search_japanese.japanese_fts (rowid, tokens) VALUES (?, ?)",
+  );
+  insertTokens.run(1, "押井守 健在");
+  insertTokens.run(2, "押井守 健在");
+  insertTokens.run(3, "押井守 別記事 健在");
+  insertTokens.run(4, "押井守");
+  insertTokens.run(5, "健在");
+  insertTokens.run(6, "無関係");
+  const repository = new StandardSearchRepository(db);
+  try {
+    const result = await repository.search(
+      { query: "押井守健在", limit: 10 },
+      undefined,
+      new Map([["押井守健在", ["押井守", "健在"]]]),
+    );
+    assert.deepEqual(result.results.map(row => row.id), [1, 2, 3, 4, 5]);
+    assert.equal(result.returned, 5);
+    assert.equal(result.hasMore, false);
+  } finally {
+    repository.close();
+    db.close();
+  }
+});
