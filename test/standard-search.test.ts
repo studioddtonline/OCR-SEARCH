@@ -355,3 +355,104 @@ test("Japanese ordinary terms include partial-token candidates below stronger ma
     db.close();
   }
 });
+
+
+test("optional total count is exact and excludes pagination while retaining search filters", async () => {
+  const scenario: FixtureCase = {
+    id: "optional-total-count",
+    rows: [
+      { id: 1, label: "Book A", fileName: "001.webp", text: "alpha beta", reviewed: 0 },
+      { id: 2, label: "Book A", fileName: "002.webp", text: "alpha gamma", reviewed: 1 },
+      { id: 3, label: "Book B", fileName: "003.webp", text: "alpha delta", reviewed: 0 },
+      { id: 4, label: "Book B", fileName: "004.webp", text: "beta gamma", reviewed: 1 },
+      { id: 5, label: "Book B", fileName: "005.webp", text: "alpha beta epsilon", reviewed: 0 },
+    ],
+    queries: [],
+  };
+  const db = createDb(scenario);
+  const repository = new StandardSearchRepository(db);
+  try {
+    const firstPage = await repository.search({
+      query: "alpha",
+      limit: 2,
+      offset: 2,
+      includeTotalCount: true,
+    });
+    assert.deepEqual(firstPage.results.map(row => row.id), [3, 5]);
+    assert.equal(firstPage.totalCount, 4);
+
+    const beyondEnd = await repository.search({
+      query: "alpha",
+      limit: 2,
+      offset: 100,
+      includeTotalCount: true,
+    });
+    assert.deepEqual(beyondEnd.results, []);
+    assert.equal(beyondEnd.totalCount, 4);
+
+    const filtered = await repository.search({
+      query: "alpha",
+      label: "Book A",
+      reviewed: true,
+      includeTotalCount: true,
+    });
+    assert.deepEqual(filtered.results.map(row => row.id), [2]);
+    assert.equal(filtered.totalCount, 1);
+
+    const afterId = await repository.search({
+      query: "alpha",
+      afterId: 2,
+      includeTotalCount: true,
+    });
+    assert.deepEqual(afterId.results.map(row => row.id), [3, 5]);
+    assert.equal(afterId.totalCount, 4);
+
+    const booleanQuery = await repository.search({
+      query: {
+        type: "and",
+        nodes: [
+          { type: "term", value: "alpha" },
+          { type: "not", node: { type: "term", value: "beta" } },
+        ],
+      },
+      includeTotalCount: true,
+    });
+    assert.deepEqual(booleanQuery.results.map(row => row.id), [2, 3]);
+    assert.equal(booleanQuery.totalCount, 2);
+
+    const noMatches = await repository.search({
+      query: "missing",
+      includeTotalCount: true,
+    });
+    assert.deepEqual(noMatches.results, []);
+    assert.equal(noMatches.totalCount, 0);
+
+    const defaultResult = await repository.search({ query: "alpha" });
+    assert.equal(Object.hasOwn(defaultResult, "totalCount"), false);
+
+    await assert.rejects(
+      repository.search({ query: "alpha", includeTotalCount: "true" as unknown as boolean }),
+      SearchQueryValidationError,
+    );
+
+    // A nested savepoint must not commit or roll back a caller-owned transaction.
+    db.exec("BEGIN");
+    db.prepare("INSERT INTO source_images (id, file_path, file_name, ocr_text, reviewed) VALUES (?, ?, ?, ?, ?)").run(
+      6, "Book C", "006.webp", "alpha zeta", 0,
+    );
+    db.exec("INSERT INTO images_fts(images_fts) VALUES ('rebuild')");
+    const inTransaction = await repository.search({
+      query: "alpha",
+      includeTotalCount: true,
+    });
+    assert.equal(inTransaction.totalCount, 5);
+    db.exec("ROLLBACK");
+    assert.equal(
+      (db.prepare("SELECT COUNT(*) AS count FROM source_images WHERE id = 6").get() as { count: number }).count,
+      0,
+    );
+  } finally {
+    repository.close();
+    db.close();
+  }
+});
