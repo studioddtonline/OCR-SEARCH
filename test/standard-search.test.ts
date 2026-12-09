@@ -233,11 +233,12 @@ test("standard search retries without Japanese index only when fallback is allow
     // The query references an unattached Japanese index. Optional mode may
     // retry the same AST against the standard index.
     const fallback = await repository.search(
-      { query: "sample" },
+      { query: "sample", includeTotalCount: true },
       undefined,
       japaneseMatches,
     );
     assert.ok(fallback.returned > 0);
+    assert.ok(fallback.totalCount !== undefined && fallback.totalCount > 0);
 
     // Required mode must preserve the SQL failure instead of hiding it with
     // a standard-only retry.
@@ -343,12 +344,13 @@ test("Japanese ordinary terms include partial-token candidates below stronger ma
   const repository = new StandardSearchRepository(db);
   try {
     const result = await repository.search(
-      { query: "押井守健在", limit: 10 },
+      { query: "押井守健在", limit: 10, includeTotalCount: true },
       undefined,
       new Map([["押井守健在", ["押井守", "健在"]]]),
     );
     assert.deepEqual(result.results.map(row => row.id), [1, 2, 3, 4, 5]);
     assert.equal(result.returned, 5);
+    assert.equal(result.totalCount, 5);
     assert.equal(result.hasMore, false);
   } finally {
     repository.close();
