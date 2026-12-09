@@ -1,10 +1,13 @@
 # Changelog
 
-## 0.7.0
+## 0.8.0
 
 ### Added
 
 - Added opt-in exact total match counts through `includeTotalCount: true`. Counts share the compiled Boolean/filter predicates with page retrieval, exclude pagination, and use a savepoint to keep both reads on one SQLite snapshot.
+
+
+## 0.7.0
 
 ### Changed
 
