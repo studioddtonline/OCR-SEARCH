@@ -2,6 +2,10 @@
 
 ## 0.7.0
 
+### Added
+
+- Added opt-in exact total match counts through `includeTotalCount: true`. Counts share the compiled Boolean/filter predicates with page retrieval, exclude pagination, and use a savepoint to keep both reads on one SQLite snapshot.
+
 ### Changed
 
 - Ordinary Japanese terms retain candidates matching any distinct Vaporetto token; partial-token matches are ranked below all-token and phrase matches rather than excluded.

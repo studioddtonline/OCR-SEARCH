@@ -13,6 +13,8 @@ export interface StandardSearchRequest {
   limit?: number;
   offset?: number;
   afterId?: number;
+  /** Include an exact count of all matches, excluding pagination. */
+  includeTotalCount?: boolean;
 }
 export interface StandardSearchOptions {
   defaultLimit?: number;
@@ -30,6 +32,8 @@ export interface StandardSearchResult {
   hasMore: boolean;
   /** @deprecated Use offset pagination; relevance-ranked results are not ID-keyset ordered. */
   nextAfterId: number | null;
+  /** Exact number of matches before offset/afterId pagination, when requested. */
+  totalCount?: number;
 }
 const MAX_PREPARED_STATEMENTS = 64;
 
@@ -76,7 +80,10 @@ function validateRequest(request: StandardSearchRequest, config: Required<Standa
   if (request.reviewed !== undefined && typeof request.reviewed !== "boolean") {
     throw new SearchQueryValidationError("reviewed must be a boolean.");
   }
-  return { limit, offset };
+  if (request.includeTotalCount !== undefined && typeof request.includeTotalCount !== "boolean") {
+    throw new SearchQueryValidationError("includeTotalCount must be a boolean.");
+  }
+  return { limit, offset, includeTotalCount: request.includeTotalCount ?? false };
 }
 
 function isHighSurrogate(value: number) { return value >= 0xd800 && value <= 0xdbff; }
@@ -132,6 +139,7 @@ function makeSnippet(text: string | null, terms: string[], maxLength: number): s
 export class StandardSearchRepository {
   private readonly prepared = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
   private readonly config: Required<StandardSearchOptions>;
+  private snapshotSequence = 0;
   private closed = false;
 
   constructor(private readonly db: DatabaseSync, options: StandardSearchOptions = {}) {
@@ -147,7 +155,7 @@ export class StandardSearchRepository {
   ): Promise<StandardSearchResult> {
     if (this.closed) throw new SearchUnavailableError("Search instance is closed.");
     if (signal?.aborted) throw new SearchCancelledError();
-    const { limit, offset } = validateRequest(request, this.config);
+    const { limit, offset, includeTotalCount } = validateRequest(request, this.config);
     let ast: QueryNode;
     if (execution?.ast) {
       ast = execution.ast;
@@ -169,7 +177,10 @@ export class StandardSearchRepository {
     }
     const terms = [...new Set(extractPositiveTerms(ast))];
     // NULL OCR text must not satisfy negative-only branches of an OR expression.
-    const clauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
+    // Keep match predicates separate from pagination so COUNT and page retrieval
+    // share exactly the same Boolean and filter semantics.
+    const filterClauses = [compiled.sql, "si.ocr_text IS NOT NULL"];
+    const filterParams: Array<string | number> = [...compiled.params];
     const relevanceParts: string[] = [];
     const relevanceParams: string[] = [];
     for (const term of terms) {
@@ -201,15 +212,18 @@ export class StandardSearchRepository {
       relevanceParts.push(`(${scoreParts.join(" + ")})`);
     }
     const relevanceSql = relevanceParts.length ? relevanceParts.join(" + ") : "0";
+    if (request.label !== undefined) { filterClauses.push("si.file_path = ?"); filterParams.push(request.label); }
+    if (request.reviewed !== undefined) filterClauses.push(reviewedSqlPredicate("si.reviewed", request.reviewed));
+
+    const pageClauses = [...filterClauses];
+    const pageFilterParams = [...filterParams];
+    if (request.afterId !== undefined) { pageClauses.push("si.id > ?"); pageFilterParams.push(request.afterId); }
     // Bind order follows SQL lexical order: SELECT score, WHERE predicates, LIMIT/OFFSET.
     const params: Array<string | number> = [
       ...relevanceParams,
-      ...compiled.params,
+      ...pageFilterParams,
+      limit + 1,
     ];
-    if (request.label !== undefined) { clauses.push("si.file_path = ?"); params.push(request.label); }
-    if (request.reviewed !== undefined) clauses.push(reviewedSqlPredicate("si.reviewed", request.reviewed));
-    if (request.afterId !== undefined) { clauses.push("si.id > ?"); params.push(request.afterId); }
-    params.push(limit + 1);
     const offsetClause = request.afterId === undefined ? "OFFSET ?" : "";
     if (request.afterId === undefined) params.push(offset);
 
@@ -218,9 +232,14 @@ export class StandardSearchRepository {
           (${relevanceSql}) AS relevance_score,
           CASE WHEN si.reviewed IS NOT 0 THEN 1 ELSE 0 END AS reviewed_rank
         FROM source_images AS si
-        WHERE ${clauses.join(" AND ")}
+        WHERE ${pageClauses.join(" AND ")}
         ORDER BY relevance_score DESC, reviewed_rank DESC, si.id ASC
         LIMIT ? ${offsetClause}
+      `;
+    const countSql = `
+        SELECT COUNT(*) AS total_count
+        FROM source_images AS si
+        WHERE ${filterClauses.join(" AND ")}
       `;
     const databaseStarted = execution?.diagnostics ? performance.now() : 0;
     execution?.diagnostics?.setSql(sql, params);
@@ -228,10 +247,28 @@ export class StandardSearchRepository {
       id: number; file_path: string | null; file_name: string | null;
       reviewed: number | null; ocr_text: string | null;
     }>;
+    let totalCount: number | undefined;
+    let savepoint: string | undefined;
     try {
+      if (includeTotalCount) {
+        // DatabaseSync calls below are synchronous and contiguous. The first
+        // SELECT establishes the read snapshot used by both statements.
+        savepoint = `ocr_search_count_${++this.snapshotSequence}`;
+        this.db.exec(`SAVEPOINT ${savepoint}`);
+        const countRow = this.statement(countSql).get(...filterParams) as { total_count: number };
+        totalCount = countRow.total_count;
+      }
       rows = this.statement(sql).all(...params) as typeof rows;
+      if (savepoint) {
+        this.db.exec(`RELEASE SAVEPOINT ${savepoint}`);
+        savepoint = undefined;
+      }
       execution?.diagnostics?.stage("database", "success", databaseStarted);
     } catch (cause) {
+      if (savepoint) {
+        try { this.db.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`); } catch { /* Preserve the search failure. */ }
+        try { this.db.exec(`RELEASE SAVEPOINT ${savepoint}`); } catch { /* Preserve the search failure. */ }
+      }
       execution?.diagnostics?.failStage("database", safeDiagnosticCode(cause), databaseStarted);
       // If the optional attached Japanese index becomes unavailable after
       // tokenization, retry the same AST against the standard index alone.
@@ -251,6 +288,7 @@ export class StandardSearchRepository {
     return {
       results, returned: results.length, offset, limit, hasMore,
       nextAfterId: hasMore && results.length ? results[results.length - 1]!.id : null,
+      ...(totalCount !== undefined ? { totalCount } : {}),
     };
   }
 

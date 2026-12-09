@@ -100,6 +100,9 @@ A phrase term is expressed as `{ type: "term", value: "猫 犬", match: "phrase"
 - `limit`: positive safe integer, no greater than configured `maxLimit`.
 - `offset`: integer 0–1,000,000.
 - `afterId`: positive safe integer for keyset pagination; cannot be combined with a non-zero offset.
+- `includeTotalCount`: optional boolean. When `true`, returns `totalCount`, the exact number of matches after the query, label, and reviewed filters but before offset/afterId pagination. The default is `false`; no count query is run unless explicitly requested.
+
+When total count is requested, OCR-SEARCH executes a separate `COUNT(*)` using the same compiled match predicates and filters as page retrieval. Both statements run inside a savepoint so they observe the same SQLite read snapshot, including when the caller already has an open transaction. The count query does not calculate relevance scores or sort result rows.
 
 Defaults: `defaultLimit=20`, `maxLimit=50`, `snippetLength=160`. `maxLimit` may be up to 100; `defaultLimit` must be 1–50 and no greater than maxLimit; snippet length must be 40–1000.
 
