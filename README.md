@@ -7,7 +7,7 @@ OCR-SEARCH は、OCR データベース向けの Node.js 検索 package です�
 - 固定された抽出元の回帰基準: [regression-baseline.md](https://github.com/studioddtonline/OCR-SEARCH/blob/main/docs/regression-baseline.md)
 - 現行テスト構成と CI: [regression-test-matrix.md](https://github.com/studioddtonline/OCR-SEARCH/blob/main/docs/regression-test-matrix.md)
 
-## v0.7.0 開発版の主な仕様
+## v0.8.0 の主な仕様
 
 - `OcrSearch.search()` が標準検索と日本語検索を統合する。
 - `term` / `and` / `or` / `not` の AST で Boolean 条件を表現する。
@@ -16,6 +16,7 @@ OCR-SEARCH は、OCR データベース向けの Node.js 検索 package です�
 - `japanese.required: true` は日本語検索を必須にし、初期化・tokenizer・Worker 障害時の fallback を禁止する。
 - `ready()` と `getJapaneseStatus()` で日本語 Worker の readiness/status を確認できる。
 - request-scoped diagnostics は既定で無効。呼び出し単位で `summary` / `detail` を opt-in できる。
+- `includeTotalCount: true` を指定すると、ページングとは独立した正確な総件数を `totalCount` で取得できる。
 - 結果は live source DB から取得し、relevance score、Reviewed 優先、ID 昇順で並べる。標準検索と日本語検索で独立した BM25 score は混在させない。
 - `reviewed=0` のみ未レビュー。NULL と 0 以外はレビュー済み扱い。
 - caller-owned `DatabaseSync` の open / close は consumer が所有する。
@@ -29,7 +30,7 @@ OCR-SEARCH は、OCR データベース向けの Node.js 検索 package です�
 OCR-SEARCH is distributed as a GitHub Release tarball, not through the npm registry:
 
 ```sh
-npm install --save https://github.com/studioddtonline/OCR-SEARCH/releases/download/v0.6.0/ocr-search-0.6.0.tgz
+npm install --save https://github.com/studioddtonline/OCR-SEARCH/releases/download/v0.8.0/ocr-search-0.8.0.tgz
 ```
 
 npm 12 may reject remote tarballs under its default `allow-remote=none` policy. If required, add this project-level setting to the consumer's `.npmrc`:
