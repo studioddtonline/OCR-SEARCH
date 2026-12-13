@@ -162,18 +162,18 @@ Zod schema、MCP JSON Schema、tool名、MCP result envelopeはOCR-SEARCHのAPI�
 
 fixture作成後、standard fixture JSONを再読込して構文検証し、Unicode lowercasingケースの先頭がsource testと同じ50個の `İ`、surrogate pairケースの `𠮷` より前が159 UTF-16 code unitsであることを確認した。
 
-**この段階で完了したのはfixture dataの準備だけである。** executable regression test、baseline implementationとの自動比較、native extension integrationの実行はまだ行っていない。今後のテスト実装では、fixtureから各scenarioのSQLite DBを生成する共通helperを追加し、source testから移植した期待値をそのまま検証する。
+**この節の初回記録時点で完了していたのはfixture dataの準備だけである。** 初回記録時点では executable regression test、baseline implementationとの自動比較、native extension integrationの実行はまだ行っていなかった。当時の次工程として、fixtureから各scenarioのSQLite DBを生成する共通helperを追加し、source testから移植した期待値をそのまま検証することを記録している。
 - `test/support/standard-search-fixture.mjs`: scenario別JSONからin-memory SQLite DBを構築し、external-content FTS5 indexをrebuildする。返却したDB接続は呼び出し側がcloseする。
 - `test/support/japanese-search-fixture.mjs`: 実Vaporetto extensionで固定metadata / 1 documentのschema v2 indexを生成し、Workerが開く前にbuilder接続をcloseする。
 
-fixture dataとbuilderは準備したが、package APIに対するexecutable regression testsはまだ作成していない。
+この記述も初回記録時点の状態であり、後続のCI記録にある実装・検証状況を否定するものではない。
 
 
 ## 10. OCR-SEARCHへの移植状況（2026-11-13）
 
 固定baselineの日本語Worker test file（10 test block）は `test/japanese-search-repository.test.ts` に移植済み。元のFake Workerによるqueue / cancel / timeout / restart testsを維持し、package内の `JapaneseSearchRepository` を直接検証する。標準検索は `test/standard-search.test.ts` と `test/query.test.ts`、DB contractは `test/database-contract.test.ts`、統合APIと実Workerは `test/ocr-search-api.test.ts` に追加した。
 
-移植コードは未実行である。標準検索の同一fixture完全一致比較は `test/baseline-equivalence.test.ts` に追加済み。日本語Worker本体も `test/japanese-worker-equivalence.test.ts` で固定sourceとpackage-local import差分以外のbyte-for-byte一致を検証する。日本語BM25の複数文書rank / ID tie-breakテストとindex replacement connection testは追加済み。日本語検索のsource実装との完全一致比較、staging / rename failureの詳細、tarballのruntime asset一覧検査はCI workflowに追加済みだが、tarball install / import smoke testはCIで実行済み。
+この段落の初回記録時点では移植コードは未実行だった。その後、標準検索の同一fixture完全一致比較は `test/baseline-equivalence.test.ts` に追加済み。日本語Worker本体も `test/japanese-worker-equivalence.test.ts` で固定sourceとpackage-local import差分以外のbyte-for-byte一致を検証する。日本語BM25の複数文書rank / ID tie-breakテストとindex replacement connection testは追加済み。日本語検索のsource実装との完全一致比較、staging / rename failureの詳細、tarballのruntime asset一覧検査はCI workflowに追加済みだが、tarball install / import smoke testはCIで実行済み。
 
 
 ## 11. CI確認記録
