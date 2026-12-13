@@ -7,7 +7,7 @@
 | 領域 | 検証対象 |
 |---|---|
 | Query parser/compiler | AST shape、term trimming、depth/node/child limits、NOT-only、cycle/shared-node rejection、parameterized SQL |
-| Standard search | short literal / trigram、Boolean SQL semantics、filters、ID ordering、offset/keyset pagination、Unicode-safe snippets |
+| Standard search | short literal / trigram、Boolean SQL semantics、filters、relevance / reviewed / ID ordering、offset pagination、legacy ID filter、Unicode-safe snippets |
 | Database contract | caller-owned `DatabaseSync` の `source_images` / `images_fts` compatibility |
 | Japanese phrase search | ordered adjacent FTS5 phrase、token order、punctuation/whitespace/line-break behavior、no standard fallback |
 | Japanese Worker lifecycle | FIFO queue、capacity、cancellation、deadlines、startup retry/backoff、terminal failure、close |
@@ -69,7 +69,7 @@ The fixed extraction source is OCR-MCP-SERVER commit `d9f23b0a7870ea267670bcf272
 
 CI runs on Node.js 24.x and 26.x. Each matrix job installs locked dependencies, installs and verifies the pinned sqlite-vaporetto extension, runs typecheck and the complete test suite, builds the package, and verifies the packed tarball through a temporary installation, package import, and CLI smoke test.
 
-The latest successful main-branch CI recorded during this documentation update is run **#103** for commit `661bdbd45dff9e54e7c185987d455a76943561a4`. Both Node.js 24.x and 26.x jobs completed successfully, including native extension verification, typecheck, tests, build, and package smoke tests. This records that CI run; it does not claim that this documentation-only change has already passed CI.
+The latest successful main-branch CI recorded during this documentation update is run **#152** for commit `d91f1b42b0aeab72f585d654efba918e26ba33b5`. Both Node.js 24.x and 26.x jobs completed successfully, including native extension verification, typecheck, tests, build, and package smoke tests. This records that CI run; it does not claim that this documentation-only change has already passed CI.
 
 The tag-triggered release workflow additionally verifies tag ancestry and package-version/CHANGELOG agreement, builds and packs twice to check reproducibility, then creates a GitHub Release with the tarball and `SHA256SUMS`.
 
