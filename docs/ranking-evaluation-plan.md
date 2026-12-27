@@ -119,6 +119,40 @@ phrase term は候補抽出時に順序付き隣接 phrase を要求するが、
 
 これは回帰確認の参考例として扱う。ただし、ローカル DB の内容・日本語 index の状態・tokenizer version に依存するため、この ID を人工 fixture の唯一の正解や公開 package の portability contract としない。利用者管理のローカル DB で同じ環境条件を確認する際の参考に留める。
 
+
+### 3.4 日本語 fixture の実装方法に関する確認
+
+既存の `test/support/japanese-search-fixture.mjs` は、native extension を fixture builder 側でロードし、`vaporetto_split(?, ' ')` から実際の query token を得ている。その後、pre-tokenized FTS5 index に token 列を空白区切りで直接挿入し、検索 Worker は完成済み index を read-only で開く。
+
+ランキング評価 fixture もこの方式を拡張できる。
+
+- query text の tokenization は pinned native extension から取得する。
+- OCR source DB の row と Japanese FTS index の row を同じ ID で別々に作る。
+- Japanese FTS index には、テスト対象に応じて query token の完全列、隣接列、順序を崩した列、一部 token のみの列などを直接投入する。
+- OCR text は Japanese token sequence とは独立に設定し、連続 substring の有無を制御する。
+- これにより「OCR substring の一致」と「Japanese token sequence の一致」を混同せずにテストできる。
+- 実 tokenization を fixture 生成時に取得するため、Vaporetto の辞書・モデル更新に対して推測した token を固定する危険を避けられる。
+
+注意: FTS5 の contentless index に直接投入する token 列は、検索側が期待する tokenizer contract（space-separated pre-tokenized content）に合わせる。fixture builder は既存 helper と同じ extension / schema version を使い、実 Worker integration を通す。
+
+### 3.5 OR branch の具体的な反例候補
+
+次の AST を評価ケースに含める。
+
+```text
+(A AND NOT X) OR B
+```
+
+候補レコードが `A`、`X`、`B` のすべてに一致する場合、左 branch は `NOT X` によって不成立だが、右 branch `B` が成立するため候補には残る。現在の positive-term flattening は `A` と `B` を採点対象に含め、`X` は負条件なので除外する。このため、左 branch が不成立であるにもかかわらず `A` の relevance points が加算される。
+
+評価では少なくとも以下の候補を比較する。
+
+- row 1: `A` と `X` と `B` に一致（右 branch で候補成立。A の加点は不成立 branch 由来）
+- row 2: `B` のみに一致（右 branch で候補成立）
+- row 3: `A` と `B` に一致し、`X` には一致しない（左・右両 branch が成立）
+
+このケースは候補集合を変えず、branch-aware ranking が row 1 の余分な加点をどう扱うかを評価する。現行実装が必ず row 1 を row 2 より上位にするとは限らないため、実際の token sequence / score の組み合わせを使って期待順位を確定する。
+
 ## 4. 比較するランキング方式
 
 評価セットでは、少なくとも次の方式を比較する。
