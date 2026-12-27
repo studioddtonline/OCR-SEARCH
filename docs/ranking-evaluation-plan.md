@@ -3,7 +3,7 @@
 - 文書種別: 継続中の設計検討・評価計画
 - 状態: 評価設計中。ランキング仕様の変更は未決定
 - 対象: OCR-SEARCH の標準検索 + 必須日本語検索を組み合わせた relevance ranking
-- 最終更新: 2026-12-27
+- 最終更新: 2026-12-28
 - 関連実装: `src/standard-search.ts`、`src/query-compiler.ts`、`src/query.ts`
 - 関連テスト: `test/standard-search.test.ts`、`test/ocr-search-api.test.ts`
 - 既存回帰基準: [regression-baseline.md](./regression-baseline.md)
@@ -153,6 +153,105 @@ phrase term は候補抽出時に順序付き隣接 phrase を要求するが、
 
 このケースは候補集合を変えず、branch-aware ranking が row 1 の余分な加点をどう扱うかを評価する。現行実装が必ず row 1 を row 2 より上位にするとは限らないため、実際の token sequence / score の組み合わせを使って期待順位を確定する。
 
+
+### 3.6 R01–R07 の具体的な順位モデル（第一版）
+
+以下は実 tokenization を使う fixture の**論理仕様**である。A / B / X は検索 term、各 term の q0, q1, ... はその term を native Vaporetto で tokenization した結果を表す。fixture は token 文字列を固定せず、実行時に得た token を用いて行を構築する。
+
+#### 単一 term の一致クラス
+
+token 数が 2 の通常 term を例にする。OCR 本文と Japanese FTS の token 列は独立に設定する。
+
+| ケース | OCR 本文に term 連続一致 | Japanese token 列 | 現行 score | 候補 |
+|---|---:|---|---:|---|
+| R01-a | yes | q0 q1 | 700 | yes |
+| R01-b | yes | q0 filler q1 | 500 | yes |
+| R01-c | no | q0 q1 | 300 | yes |
+| R02 | no | q0 filler q1 | 100 | yes |
+| R03-a | no | q0 | 49.5 | yes |
+| R03-b | no | q1 | 49.5 | yes |
+| R03-c | no | unrelated | 0 | no |
+
+- R01-a は OCR substring 400 + token phrase 200 + all-token 100。
+- R01-b は OCR substring 400 + all-token 100。token は隣接していないため phrase 200 は付かない。
+- R01-c は token phrase 200 + all-token 100。
+- R02 は全 token が存在するが非隣接なので 100。
+- R03 は 2 unique token 中 1 token のみ一致するため、現行式 99.0 / 2 × 1 = 49.5。部分一致の候補集合には残る。
+
+この表は score expression の算術を明示するものであり、公開 API が score 数値を返すという意味ではない。テストでは score 自体を公開契約にせず、該当する pairwise order を検証する。
+
+R01-b と R01-c は、OCR substring と token phrase の相対優先度を比較する。現行重みでは 500 > 300 だが、これは 400 と 200 の加算結果であり、独立した「一致クラス」の優先順位ではない。
+
+#### R04 — 部分 token 一致率
+
+同じ 3-token term を使い、OCR substring と phrase を不成立にする。
+
+| 行 | 一致 token 数 | 現行 partial score |
+|---|---:|---:|
+| R04-a | 1 / 3 | 33 |
+| R04-b | 2 / 3 | 66 |
+| R04-c | 0 / 3 | 0（候補外）|
+
+現行式は token 数で按分し、小数部を含む。SQLite の REAL score として比較されるため、fixture の期待値は整数への丸めを前提にしない。
+
+#### R05 — OR の加点根拠
+
+AST: (A AND NOT X) OR B
+
+A / B / X はそれぞれ独立した通常 term とし、各行の OCR text と Japanese token index を制御する。
+
+| 行 | A | X | B | 候補成立理由 | 現行 score の特徴 |
+|---|---:|---:|---:|---|---|
+| R05-a | yes | yes | yes | 右の B | A と B の両方を採点 |
+| R05-b | no | no | yes | 右の B | B のみ採点 |
+| R05-c | yes | no | yes | 左右両方 | A と B の両方を採点 |
+
+R05-a と R05-b は候補成立 branch が同じ B である。R05-a の A は左 branch が X によって不成立なのに、現行実装では positive-term flattening により A の score に寄与する。これを branch-aware 方式でどう扱うべきかは未決定であり、現行順位がどちらになるかだけで正誤を決めない。まず候補集合が [a,b,c] であること、現行方式の順位と各 term score の寄与を記録する。
+
+#### R06 — AND の集約
+
+AST: A AND B
+
+| 行 | A の一致 | B の一致 | 候補成立 | 評価上の問い |
+|---|---|---|---:|---|
+| R06-a | OCR + phrase + all tokens | all tokens only | yes | 強い A が弱い B をどこまで補うべきか |
+| R06-b | all tokens only | all tokens only | yes | 均衡した一致をどう扱うか |
+| R06-c | partial | phrase + all tokens | yes | term 間の強弱を合算してよいか |
+| R06-d | OCR + phrase + all tokens | no match | no | AND 候補条件が維持されるか |
+
+AND では全 term が候補成立に必要である。現行方式は各 term score を合算するため、R06-a と R06-b のような差を総和で表す。最弱 term を重視する方式との比較対象とする。
+
+#### R07 — NOT と nested Boolean
+
+R05 の OR 例に加え、括弧の異なる次の AST を独立ケースにする。
+
+- A AND (B OR C)
+- (A AND B) OR C
+- (A OR B) AND NOT X
+
+候補 ID は AST の真偽値から先に確定し、ranking expectation は別欄で管理する。NOT 配下の term は relevance 加点対象に含めない現行仕様を確認する。NULL OCR text の扱いも既存の negative-branch 回帰テストと整合させる。
+
+#### R08–R12 の具体化に関する保留
+
+- R08 phrase AST: phrase 候補は token phrase のみで成立し、通常 term の候補条件と異なる。phrase AST の relevance term 抽出が現行 score builder にどう渡るかを確認した上で、専用ケースを確定する。
+- R09 / R10: OCR text と token index が完全同一の行を作り、reviewed と ID だけを変える。
+- R11: 重複 positive term と NOT 内 term を混在させ、重複加点と負条件の加点除外を確認する。
+- R12: term 数が異なるクエリ間の score は同一検索内でしか比較できないため、単一 query 内の OR 候補で多数の弱い term が一つの強い term を超えるケースを作る。2-token term の partial 1/2 は 49.5 点なので、15 個の独立した partial term は合計 742.5 点となり、1 term の 700 点を超え得る。15 term OR の候補行と 1 strong-term 行が同じ query の候補集合に含まれるようにし、実際の候補条件を確認する。
+
+### 3.7 Fixture 実装に関する設計上の修正
+
+当初の JSON fixture 案だけでは、native tokenizer の実出力を利用しつつ Japanese FTS の token sequence を個別に制御する処理を表現しにくい。現時点では次の構成を第一候補とする。
+
+- scenario metadata と期待値: JSON または test code 内の宣言的な object。
+- fixture DB 構築: test/support/ranking-evaluation-fixture.mjs の builder。
+- builder は既存の native extension をロードし、各 term の実 tokenization を取得する。
+- source DB と Japanese FTS index を同一 ID で構築し、OCR text と token sequence を別々に設定する。
+- Worker / repository integration test は本番と同じ検索経路を通す。テスト都合で score SQL を別実装しない。
+- score の数値は説明用に builder の期待値として持ってもよいが、テストの主契約は候補集合と pairwise order にする。
+
+ただし、現在の test helper は一文書用であり、複数行・複数 query token set・同一 DB 内の複数 scenario を扱う builder はまだ存在しない。実装前に Worker の Japanese index attachment と native extension path の受け渡しを既存 integration test から確認する。fixture helper を独立した低レベル DB utility とし、検索処理を複製しない。
+
+
 ## 4. 比較するランキング方式
 
 評価セットでは、少なくとも次の方式を比較する。
@@ -247,6 +346,18 @@ AND / OR / NOT の論理意味を保ちながら、どの条件が成立した�
 - positive term を平坦化して加点するため、OR branch の成立状況と加点対象が一致しない可能性を確認。
 - 既存 baseline fixture は歴史的回帰基準として保持し、ランキング専用 fixture を別に設計する方針を決定。
 - この時点では実装・重み変更・評価 fixture 追加は行っていない。次の作業は R01–R12 の具体的な token/text/expected constraints を定義し、Vaporetto の実 tokenization を用いた fixture に落とし込むこと。
+
+
+### 2026-12-28
+
+- src/standard-search.ts の score SQL を再確認。部分一致は 99.0 / uniqueTokenCount × matchedTokenCount であり、REAL 値を取り得ることを確認（2 token 中 1 token = 49.5、3 token 中 2 token = 66）。
+- R01–R04 の一致状態と現行 score 算術を表にした。OCR substring と Japanese token sequence を独立に制御する前提を明記。
+- R05 の OR branch 反例を具体化し、候補成立 branch と正の term 全体の加点がずれる行を定義。
+- R06–R07 の AND / nested Boolean の候補・順位評価の分離を明記。
+- R12 では 2-token term の partial 1/2 が 49.5 点であることから、15 個の弱い term の合計 742.5 点が単一 term の 700 点を上回り得る例を追加。これは現行式からの算術上の可能性であり、fixture で候補集合を実証する必要がある。
+- JSON のみの fixture より、宣言的 scenario と native tokenizer を利用する builder の併用が適切と判断。既存 helper は一文書用のため、そのまま流用できるとはみなさない。
+- この更新は設計文書のみ。ソース、fixture、テスト、ランキング仕様は変更していない。次は Worker integration test の index attachment / extension path を調べ、builder の責務と呼び出し経路を確定する。
+
 
 ### 次回再開時の手順
 
