@@ -440,10 +440,14 @@ AND / OR / NOT の論理意味を保ちながら、どの条件が成立した�
 - R09–R12 の期待条件を具体化。reviewed NULL の同点 class、ID tie-break、重複 term の Set による一度だけの加点、NOT term の除外、16-child OR による 742.5 対 700 の順位逆転を記録。
 - R12 は parser の OR child 上限が16であることを src/query.ts で確認した上で設計。fixture setup 時に native tokenizer の2 unique token / term と term 間 token 非重複を検証し、条件を満たさない場合は明示的に失敗させる。
 
+- R01–R12 の具体的な論理条件と数値例が揃ったため、次回手順を「fixture builder と public API integration test の実装」に更新。次の実装単位は R01–R05 とし、結果を確認してから残りのケースを追加する。
+
 ### 次回再開時の手順
 
 1. この文書とリンク先の現行コードを読み直し、main の変更で内容が古くなっていないか確認する。
-2. `src/standard-search.ts` の score SQL と `src/query-compiler.ts` の candidate predicate の両方を再確認する。
-3. R01–R12 の具体例を作り、候補集合と順位期待を分けて記述する。
-4. native extension による tokenization を使って fixture を検証する。
-5. fixture とテストを追加する前に、この文書を更新して設計判断を残す。
+2. `test/support/ranking-evaluation-fixture.mjs` を新設し、source DB と Japanese FTS index を別々に構築する。native extension で query term を tokenize し、scenario の token 列を制御する。
+3. まず R01–R04 と R05 の fixture / integration test を追加し、候補集合 assertion と pairwise ranking assertion を分離する。
+4. 続いて R06–R12 を追加する。R12 は tokenizer の2 unique token / term・term間非重複の setup assertion を必須とする。
+5. テストは `OcrSearch` の public API と実 Worker を通し、required Japanese mode で実行する。extension がない場合の skip は既存テスト方針に合わせる。
+6. 実装後、利用者がローカルで `npm test`（必要なら `npm run build`）を実行し、結果を共有する。こちらではローカル build / test を実行しない。
+7. 期待順位と現行結果の差を記録し、ランキング方式の変更が必要かを判断する。結果を見ずに重みや仕様を変更しない。
