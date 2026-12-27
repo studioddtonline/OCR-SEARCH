@@ -252,6 +252,40 @@ R05 の OR 例に加え、括弧の異なる次の AST を独立ケースにす�
 ただし、現在の test helper は一文書用であり、複数行・複数 query token set・同一 DB 内の複数 scenario を扱う builder はまだ存在しない。実装前に Worker の Japanese index attachment と native extension path の受け渡しを既存 integration test から確認する。fixture helper を独立した低レベル DB utility とし、検索処理を複製しない。
 
 
+
+### 3.8 Worker integration 経路の確認結果
+
+既存の test/ocr-search-api.test.ts と src/ocr-search.ts を確認し、ランキング fixture は次の実経路を利用できる。
+
+1. builder が一時ファイルとして Japanese FTS index を作成する。native extension をロードするのは builder のみで、tokenization に vaporetto_split を使う。
+2. source DB は別に作成し、同一 row ID の source_images と images_fts を用意する。
+3. Japanese index に japanese_search_meta / japanese_documents / japanese_fts を作成し、source DB 側の row ID と Japanese FTS rowid を対応させる。
+4. OcrSearch に source DatabaseSync と japanese.indexPath / extensionPath / busyTimeoutMs を渡す。
+5. OcrSearch が Japanese index を read-only で attach し、JapaneseSearchRepository の Worker が extension をロードして tokenize する。
+6. search() は AST の全 term（NOT 配下を含む）を tokenize し、StandardSearchRepository に AST と japaneseMatches を渡す。relevance score は source DB に attach 済みの Japanese FTS index を照会する。
+
+したがって、ランキング専用 builder は既存の一文書用 helper を無理に拡張せず、次の責務で独立させるのが妥当。
+
+- temporary Japanese index の schema / metadata 作成と Vaporetto tokenization
+- 複数 source row と Japanese FTS row の同期した ID 採番
+- scenario ごとの OCR text / token sequence / reviewed の投入
+- fixture handle と cleanup 情報の返却
+
+テストは OcrSearch API を通し、Worker ready を待ってから検索する。Worker の内部を fake に置き換えたり、score SQL を fixture 側で再実装したりしない。
+
+#### R08 — phrase AST のスコア確認
+
+phrase term は候補抽出で token phrase が必須となる。一方、現行の relevance builder は extractPositiveTerms() によって phrase / ordinary の区別を失った term value を採点対象にする。そのため、phrase 候補として成立した row は Japanese token phrase + all-token の両方が成立し、原則として 300 点を得る。OCR 本文にも phrase value の連続 substring があれば 400 点が加算される。
+
+R08 では以下を別々に確認する。
+
+- phrase AST の候補集合は token phrase が成立する行だけである（標準 OCR substring だけの行は候補にならない）。
+- phrase AST の順位は現行 score の 300 / 700 に従う。
+- 同じ value の ordinary term と phrase term を同じ AST に重複して置いた場合、positive terms の Set により score term は一度だけになる。ただし candidate predicate は AST の各 node として評価される。
+
+この仕様が望ましいかは未決定。まず現行挙動をテストで固定し、phrase 専用 ranking class が必要かは評価後に判断する。
+
+
 ## 4. 比較するランキング方式
 
 評価セットでは、少なくとも次の方式を比較する。
@@ -358,6 +392,11 @@ AND / OR / NOT の論理意味を保ちながら、どの条件が成立した�
 - JSON のみの fixture より、宣言的 scenario と native tokenizer を利用する builder の併用が適切と判断。既存 helper は一文書用のため、そのまま流用できるとはみなさない。
 - この更新は設計文書のみ。ソース、fixture、テスト、ランキング仕様は変更していない。次は Worker integration test の index attachment / extension path を調べ、builder の責務と呼び出し経路を確定する。
 
+
+
+- Worker integration 経路を test/ocr-search-api.test.ts と src/ocr-search.ts で確認。source DB と Japanese index を別々に構築し、OcrSearch が index を attach、Worker が tokenizer extension をロードする既存経路をランキング fixture でも使える。
+- R08 phrase AST の現行 score を確認。phrase 候補では token phrase + all-token の300点が基本で、OCR substring も一致すれば700点。score builder は phrase / ordinary の区別を positive-term 抽出後に保持しない。
+- ランキング fixture は既存の一文書 helper を拡張せず、複数 source row / Japanese FTS row を同期して作る専用 builder を用意する方向を記録。
 
 ### 次回再開時の手順
 
