@@ -1,0 +1,223 @@
+# ランキング評価計画
+
+- 文書種別: 継続中の設計検討・評価計画
+- 状態: 評価設計中。ランキング仕様の変更は未決定
+- 対象: OCR-SEARCH の標準検索 + 必須日本語検索を組み合わせた relevance ranking
+- 最終更新: 2026-12-27
+- 関連実装: `src/standard-search.ts`、`src/query-compiler.ts`、`src/query.ts`
+- 関連テスト: `test/standard-search.test.ts`、`test/ocr-search-api.test.ts`
+- 既存回帰基準: [regression-baseline.md](./regression-baseline.md)
+- 現行テスト構成: [regression-test-matrix.md](./regression-test-matrix.md)
+
+> この文書は、会話や作業コンテキストが切り替わっても検討経緯・確認済み事項・未決事項を追跡できるようにするための継続記録である。ここに記載した改善案は、明示的に「確定」と記載されない限り仕様ではない。
+
+## 1. 目的と進め方
+
+現行ランキングの妥当性を実データに近い制御可能な評価セットで検証し、必要性が確認できた場合に限ってランキング仕様を変更する。
+
+進め方:
+
+1. 現行実装と既存テストの意味論を固定する。
+2. 候補抽出と順位付けを分けて評価できる小さな評価データセットを設計する。
+3. 各ケースに期待する順位関係と、その理由を記録する。
+4. 現行方式の結果を取得し、期待順位との差を分析する。
+5. 代替方式を同じデータに適用して比較する。
+6. 結果を踏まえて仕様を決め、実装・回帰テストに進む。
+
+最初から重みを変更しない。評価結果が現行方式を支持する場合は、変更しないことも正しい結論とする。
+
+## 2. 現行実装の確認事項
+
+以下は現在の `main` の実装から確認した事実である。
+
+### 2.1 候補抽出
+
+- AST は `term` / `and` / `or` / `not`。
+- 通常 term は標準 OCR predicate と、日本語 index が利用可能な場合の Vaporetto token OR 検索を組み合わせる。
+- 日本語 token の部分一致候補も通常 term の候補集合に残る。
+- phrase term は Vaporetto token の順序付き・隣接した FTS5 phrase による検索であり、標準検索へ fallback しない。
+- Boolean AST 全体は SQL predicate として評価される。
+
+### 2.2 現行スコア
+
+`src/standard-search.ts` は、AST の正の term を重複除去したうえで、各 term について以下を加算する。
+
+| 条件 | 加点 |
+|---|---:|
+| OCR 本文に term の連続部分文字列が存在 | 400 |
+| 日本語 index で token の順序付き隣接 phrase が一致 | 200 |
+| 日本語 index で全 unique token が一致（隣接性は問わない） | 100 |
+| 一部 token のみ一致 | 最大 99。unique token 数で按分 |
+| 全 token 一致時の部分一致加点 | 0 |
+
+一致条件は累積する。したがって、例えば同一 term が本文に連続して存在し、かつ token phrase も一致する場合は 400 + 200 + 100 = 700 点になる。
+
+全 term の点数を合算し、次の順序で並べる。
+
+1. relevance score 降順
+2. `reviewed IS NOT 0` を優先（NULL と 0 以外も reviewed 扱い）
+3. `id ASC`
+
+`reviewed` は関連度点数に加算されず、同じ relevance score の場合の tie-break として適用される。
+
+### 2.3 重要な観察・検証仮説
+
+**観察 A — term 数に依存した加算**
+
+400 / 200 / 100 の段階は term 単位で定義されるが、最終スコアは複数 term の合計である。そのため、複数 term の弱い一致が、別の term の強い一致を上回る可能性がある。これはコード上の帰結であり、実際の検索品質への影響は評価が必要。
+
+**観察 B — OR 分岐と加点対象の不一致**
+
+候補抽出は Boolean AST を評価する一方、ランキング用 term 集合は `extractPositiveTerms(ast)` で抽出される。これは正の term を平坦化した集合であり、どの OR 分岐が成立したかを表現しない。
+
+したがって OR 検索では、結果レコードが実際には成立していない OR 分岐側の term にも、独立に一致すればスコアが加算され得る。順位付けが Boolean 条件の成立根拠と整合しているかを評価する。
+
+**観察 C — AND と OR のランキング意味論が未定義**
+
+AND では全条件が候補成立に必要だが、OR では一部条件で候補が成立する。現在の合算は両者で同じ term 集合を加点する。複数語 OR において「最も強い一致を重視する」「成立した検索語数を重視する」「両方を考慮する」のどれが適切かは未決定。
+
+**観察 D — phrase AST と通常 term のスコア**
+
+phrase term は候補抽出時に順序付き隣接 phrase を要求するが、ランキング側は正の term の値を利用して通常 term と同じ score expression を構築する。phrase の厳しい候補条件と順位指標の関係が期待どおりか、独立ケースで確認する。
+
+## 3. 評価データセットの方針
+
+既存 fixture を書き換えず、新しいランキング専用 fixture を追加する。
+
+候補ファイル案: `test/fixtures/ranking-evaluation.json`
+
+### 3.1 設計原則
+
+- 小規模・人工データで、token sequence と OCR 本文を明示的に制御する。
+- 実際の Vaporetto tokenization を利用する場合、期待 token は pinned native extension から生成・確認する。推測した tokenization を固定値として書かない。
+- 候補抽出の期待集合と、順位の期待関係を別々に記録する。
+- 期待順位は必ずしも全件の完全な順序にせず、意味上必要な pairwise constraints を優先する。
+- 完全同点のときだけ reviewed と ID の tie-break を検証するケースを用意する。
+- fixture は検索語・本文・token sequence・reviewed 状態・期待順位理由を含む。
+- 実 OCR データ、個人情報、ローカル DB の内容は Git に追加しない。実データ評価は利用者の管理下のローカル複製で行い、Git には集計結果と匿名化したケース記述のみを残す。
+
+### 3.2 必須シナリオ
+
+| ID | シナリオ | 検証する性質 |
+|---|---|---|
+| R01 | OCR 本文の連続一致 vs token 隣接一致 | 連続一致が上位になるか |
+| R02 | token 隣接一致 vs 全 token 非隣接一致 | 語順・隣接性の寄与 |
+| R03 | 全 token 一致 vs 一部 token 一致 | 部分一致候補が過剰に上位へ来ないか |
+| R04 | 一部 token の一致数・比率違い | 部分一致の順位が妥当か |
+| R05 | 複数 term の OR | 最良一致と成立 term 数のどちらを優先するか |
+| R06 | 複数 term の AND | 各条件の一致強度をどう合成するか |
+| R07 | nested AND/OR/NOT | 成立した Boolean branch と加点根拠が整合するか |
+| R08 | phrase term | phrase の候補条件と score の関係 |
+| R09 | reviewed 状態のみ異なる同点候補 | reviewed tie-break |
+| R10 | 全指標同点 | ID 昇順で安定するか |
+| R11 | 重複 term / NOT 内 term | 重複排除と負条件の除外が正しいか |
+| R12 | 検索語数が異なるクエリ | term 数によるスコア膨張が問題になるか |
+
+### 3.3 既知の実データ確認例
+
+過去の実データ検証では、クエリ `押井守健在` に対して ID `3695`、`3697`、`3698` が先頭候補となることを確認した。
+
+これは回帰確認の参考例として扱う。ただし、ローカル DB の内容・日本語 index の状態・tokenizer version に依存するため、この ID を人工 fixture の唯一の正解や公開 package の portability contract としない。利用者管理のローカル DB で同じ環境条件を確認する際の参考に留める。
+
+## 4. 比較するランキング方式
+
+評価セットでは、少なくとも次の方式を比較する。
+
+### A. 現行方式
+
+term ごとの 400 / 200 / 100 / 最大99 を合算し、reviewed、ID で tie-break する。基準方式として変更せず測定する。
+
+### B. 最良一致クラスを先に比較する辞書式方式
+
+候補ごとに一致クラス別の指標を作り、単一の加算値ではなく tuple の辞書式順序で比較する案。
+
+暫定的な指標候補:
+
+1. 成立した Boolean branch に対応する最良一致クラス
+2. 強い一致クラスに属する term 数
+3. 次の一致クラスに属する term 数
+4. 部分一致率・一致 token 数
+5. reviewed
+6. ID
+
+これは検討用の案であり、クラスの定義・複数 branch の扱い・term 数の優先度は未決定。
+
+### C. Boolean branch-aware 方式
+
+各候補について、候補成立に寄与した AST branch と term を評価する案。特に OR / nested AST で、成立していない branch の term が加点に寄与しないようにする。
+
+AND / OR / NOT の論理意味を保ちながら、どの条件が成立したかをどう説明可能にするかが設計課題。
+
+## 5. 評価方法と受け入れ基準
+
+### 5.1 二段階で測定する
+
+1. **候補集合評価**: 期待候補 ID と実際の候補 ID が一致すること。ランキング改善によって候補再現率を落とさない。
+2. **順位評価**: 期待する pairwise ordering を満たすか。必要に応じて NDCG 等の指標を補助的に使うが、小規模な意味論テストでは pairwise assertion を主とする。
+
+### 5.2 必須 assertion
+
+- 候補抽出の結果集合をランキング順とは独立して検証する。
+- 期待する優先関係を pairwise assertion として明示する。
+- reviewed は relevance の異なる候補の順位を逆転させない。
+- 同じ relevance 指標の候補では reviewed が優先される。
+- すべて同じ場合は ID 昇順になる。
+- AST の Boolean semantics（特に OR / NOT）を変更しない。
+- pagination はランキング順を保ち、offset pagination の結果が全件取得時の先頭部分と整合する。
+- diagnostics を有効にしても順位・候補集合が変わらない。
+
+### 5.3 実データ評価
+
+人工 fixture で意味論を固定した後、利用者がローカルに保持する OCR DB の複製で代表クエリを評価する。実データは Git にコミットしない。
+
+実データ評価では、少なくとも以下を記録する。
+
+- クエリ（公開して問題ない範囲。機微な検索語は匿名化）
+- tokenizer / index metadata
+- 現行方式の上位 ID と score class の説明
+- 代替方式の上位 ID と順位差
+- 人手で見た関連性の評価
+- 期待と異なる場合の具体的な理由
+
+実データの順位が人工 fixture の期待と異なる場合、ただちに実装不具合とみなさず、検索意図・OCR ノイズ・tokenization・index freshness を切り分ける。
+
+## 6. 未決事項
+
+以下は評価結果を得てから決める。現時点では変更しない。
+
+1. 連続 OCR substring を token phrase より常に優先するか。
+2. OR 検索では最良一致を重視するか、成立した term 数を重視するか。
+3. AND 検索では最弱 term の一致クラスを重視するか、全 term の合成を重視するか。
+4. 部分一致は一致 token 数、割合、token rarity 等のどれで評価するか。
+5. 同じ term の OCR substring と token score の累積を維持するか。
+6. phrase term に専用の ranking class を設けるか。
+7. BM25 等の統計的スコアを将来導入するか。現段階では標準検索と日本語検索の独立 BM25 score を混ぜない既存方針を維持する。
+8. reviewed tie-break を維持するか。現時点の暫定方針は relevance と分離して維持する。
+
+## 7. 現時点の判断
+
+- 現行ランキングの重みを直ちに変更しない。
+- まず評価 fixture と pairwise expectations を設計・追加する。
+- 候補抽出と順位付けを別々に検証する。
+- OR / nested AST の加点根拠を重点的に調べる。
+- 実 OCR データはコミットせず、ローカル複製で補助評価する。
+- 評価結果が現行方式を支持すれば、ランキング実装は変更しない。
+
+## 8. 作業ログ / コンテキスト引き継ぎ
+
+### 2026-12-27
+
+- OCR-SEARCH の現行 `README.md`、`docs/regression-test-matrix.md`、`docs/regression-baseline.md`、`src/query.ts`、`src/query-compiler.ts`、`src/standard-search.ts`、関連 fixture / test を確認。
+- 現行スコアは term ごとの 400 / 200 / 100 / 最大99を合算することを確認。
+- reviewed は score に混ぜず、同点時の tie-break としていることを確認。
+- positive term を平坦化して加点するため、OR branch の成立状況と加点対象が一致しない可能性を確認。
+- 既存 baseline fixture は歴史的回帰基準として保持し、ランキング専用 fixture を別に設計する方針を決定。
+- この時点では実装・重み変更・評価 fixture 追加は行っていない。次の作業は R01–R12 の具体的な token/text/expected constraints を定義し、Vaporetto の実 tokenization を用いた fixture に落とし込むこと。
+
+### 次回再開時の手順
+
+1. この文書とリンク先の現行コードを読み直し、main の変更で内容が古くなっていないか確認する。
+2. `src/standard-search.ts` の score SQL と `src/query-compiler.ts` の candidate predicate の両方を再確認する。
+3. R01–R12 の具体例を作り、候補集合と順位期待を分けて記述する。
+4. native extension による tokenization を使って fixture を検証する。
+5. fixture とテストを追加する前に、この文書を更新して設計判断を残す。
