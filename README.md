@@ -6,6 +6,7 @@ OCR-SEARCH は、OCR データベース向けの Node.js 検索 package です�
 - 日本語 index の構築・運用: [docs/japanese-search.md](./docs/japanese-search.md)
 - 固定された抽出元の回帰基準: [regression-baseline.md](https://github.com/studioddtonline/OCR-SEARCH/blob/main/docs/regression-baseline.md)
 - 現行テスト構成と CI: [regression-test-matrix.md](https://github.com/studioddtonline/OCR-SEARCH/blob/main/docs/regression-test-matrix.md)
+- ランキング評価の継続検討: [ranking-evaluation-plan.md](./docs/ranking-evaluation-plan.md)
 
 ## v0.8.0 の主な仕様
 
