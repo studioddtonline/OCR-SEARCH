@@ -238,6 +238,44 @@ R05 の OR 例に加え、括弧の異なる次の AST を独立ケースにす�
 - R11: 重複 positive term と NOT 内 term を混在させ、重複加点と負条件の加点除外を確認する。
 - R12: term 数が異なるクエリ間の score は同一検索内でしか比較できないため、単一 query 内の OR 候補で多数の弱い term が一つの強い term を超えるケースを作る。2-token term の partial 1/2 は 49.5 点なので、15 個の独立した partial term は合計 742.5 点となり、1 term の 700 点を超え得る。15 term OR の候補行と 1 strong-term 行が同じ query の候補集合に含まれるようにし、実際の候補条件を確認する。
 
+
+### 3.9 R09–R12 の具体的な評価条件
+
+#### R09 — reviewed tie-break
+
+同一 term に対して OCR text と Japanese token 列を完全に同じにした行を用意し、relevance score を同一にする。reviewed のみを変える。
+
+- row A: reviewed = 0
+- row B: reviewed = 1
+- row C: reviewed = NULL（nullable reviewed schema を使う追加確認）
+
+期待する順序は B、C、A（B と C の相互順序は ID による）。現行 SQL の reviewed IS NOT 0 は NULL と 0 以外を reviewed 扱いにするため、NULL は reviewed = 1 と同じ tie-break class になる。既存テストの nullable reviewed 契約と整合させる。
+
+#### R10 — ID tie-break
+
+同一 term、同一 OCR text、同一 Japanese token 列、同一 reviewed 状態の行を、ID を異ならせて複数作る。期待順序は relevance と reviewed が同点の場合の ID 昇順。pagination を併用し、ページ境界で順序が変わらないことも確認する。
+
+#### R11 — 重複 term と NOT term
+
+次の AST を使う。
+
+- A AND A: 別々の term node として同じ value を2回指定する。候補 predicate は両方評価されるが、現行 score term list は Set により A を一度だけ加点する。
+- A AND NOT X: A のみが positive score term で、X は候補除外に使われる。X が一致する行は候補外であり、X の score が加算されることはない。
+- (A OR A) AND NOT X: 重複 OR branch が候補数や relevance を二重化しないことを確認する。
+
+AST parser は同一 object reference の再利用を拒否するため、重複 term のテストでは同値の node object を個別に生成する。
+
+#### R12 — term 数による加算膨張
+
+一つの OR AST に16 term（parser の OR child 上限）を置く。各 term は native tokenizer で2 unique tokenに分割され、term 間の token が重複しない fixture 入力を選ぶ。
+
+- strong row: 1 term の OCR substring と全 Japanese token が一致し、他15 term は不一致。score = 400 + 200 + 100 = 700。
+- weak row: 残り15 term の各々について token 1個だけ一致し、strong term は不一致。各 partial score は49.5、合計742.5。
+- 両行とも OR の候補条件を満たすため、同一 query 内で比較できる。
+
+現行方式では weak row が strong row より上位になる計算である。これは「多数の部分一致が単一の完全一致を上回ってよいか」という評価上の問いを、具体的な順位逆転として再現する。tokenizer の実出力が2 unique token / term、かつ term 間で token 非重複という条件を満たさない場合は fixture の setup error とし、暗黙に別条件へ変えない。
+
+
 ### 3.7 Fixture 実装に関する設計上の修正
 
 当初の JSON fixture 案だけでは、native tokenizer の実出力を利用しつつ Japanese FTS の token sequence を個別に制御する処理を表現しにくい。現時点では次の構成を第一候補とする。
@@ -397,6 +435,10 @@ AND / OR / NOT の論理意味を保ちながら、どの条件が成立した�
 - Worker integration 経路を test/ocr-search-api.test.ts と src/ocr-search.ts で確認。source DB と Japanese index を別々に構築し、OcrSearch が index を attach、Worker が tokenizer extension をロードする既存経路をランキング fixture でも使える。
 - R08 phrase AST の現行 score を確認。phrase 候補では token phrase + all-token の300点が基本で、OCR substring も一致すれば700点。score builder は phrase / ordinary の区別を positive-term 抽出後に保持しない。
 - ランキング fixture は既存の一文書 helper を拡張せず、複数 source row / Japanese FTS row を同期して作る専用 builder を用意する方向を記録。
+
+
+- R09–R12 の期待条件を具体化。reviewed NULL の同点 class、ID tie-break、重複 term の Set による一度だけの加点、NOT term の除外、16-child OR による 742.5 対 700 の順位逆転を記録。
+- R12 は parser の OR child 上限が16であることを src/query.ts で確認した上で設計。fixture setup 時に native tokenizer の2 unique token / term と term 間 token 非重複を検証し、条件を満たさない場合は明示的に失敗させる。
 
 ### 次回再開時の手順
 
