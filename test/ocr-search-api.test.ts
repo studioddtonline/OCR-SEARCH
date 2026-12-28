@@ -8,6 +8,11 @@ import { DatabaseSync } from "node:sqlite";
 import { createStandardSearchFixture } from "./support/standard-search-fixture.mjs";
 import { createJapaneseSearchFixtureIndex } from "./support/japanese-search-fixture.mjs";
 import { createRankingEvaluationFixture } from "./support/ranking-evaluation-fixture.mjs";
+type RankingFixtureRowsContext = {
+  termTokens: Map<string, string[]>;
+  tokenizeTerm: (term: string) => string[];
+};
+
 import { OcrSearch } from "../src/ocr-search.js";
 import { OcrSearchError, SearchUnavailableError } from "../src/errors.js";
 import { isReviewed } from "../src/reviewed.js";
@@ -151,7 +156,7 @@ test("ranking evaluation fixture isolates OCR substring and Japanese token match
   const fixture = createRankingEvaluationFixture({
     extensionPath,
     terms: [query],
-    rows: ({ termTokens }) => {
+    rows: ({ termTokens }: RankingFixtureRowsContext) => {
       const tokens = termTokens.get(query)!;
       const uniqueTokens = [...new Set(tokens)];
       assert.ok(uniqueTokens.length > 1, "ranking query must have multiple unique Vaporetto tokens");
@@ -210,7 +215,7 @@ test("ranking evaluation exposes positive-term scoring from an unsuccessful OR b
   const fixture = createRankingEvaluationFixture({
     extensionPath,
     terms: seedTerms,
-    rows: ({ termTokens, tokenizeTerm }) => {
+    rows: ({ termTokens, tokenizeTerm }: RankingFixtureRowsContext) => {
       const candidates = [...new Set(seedTerms.flatMap(term => termTokens.get(term)!))];
       branchTerms = candidates.filter(token => {
         const standalone = tokenizeTerm(token);
