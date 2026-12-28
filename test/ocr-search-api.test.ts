@@ -433,7 +433,8 @@ test("R11 duplicate positive terms are scored once and NOT terms remain exclusio
       const candidates = [...new Set(seeds.flatMap(term => termTokens.get(term)!))]
         .filter(token => { const parts = tokenizeTerm(token); return parts.length === 1 && parts[0] === token; });
       assert.ok(candidates.length >= 2, "R11 needs two standalone tokens");
-      [a, x] = candidates;
+      a = candidates[0]!;
+      x = candidates[1]!;
       return [
         { id: 1, ocrText: "duplicate fixture", japaneseTokens: [a] },
         { id: 2, ocrText: "excluded fixture", japaneseTokens: [a, x] },
