@@ -599,3 +599,50 @@ seed term の組み合わせだけで条件を満たすと仮定してはなら�
 2. Proceed with the deferred R12 tokenizer candidate-discovery investigation. Do not assume a suitable set of 16 disjoint two-token terms exists; prove feasibility using the actual native tokenizer or document an alternative evaluation method.
 3. Keep the current OR-branch scoring mismatch as an explicit design question. R07 records current behavior; it does not endorse flattened positive-term scoring as the final ranking specification.
 4. Do not change production ranking logic or weights until the evaluation evidence and intended semantics are reviewed.
+## 4. R12 の tokenizer 実測による fixture feasibility 探索
+
+### 4.1 探索条件の再確認
+
+R12 の比較には、同一 OR query 内に16個の通常 term を置き、次の2行を成立させる必要がある。
+
+- strong row: ある1 term の OCR substring + Japanese phrase + 全 token 一致（700点）。他の15 term は不一致。
+- weak row: 残り15 term の各々で2 unique token 中1 tokenだけ一致（各49.5点、合計742.5点）。strong term は不一致。
+
+したがって、fixture term set は少なくとも次を満たす必要がある。
+
+1. 各 term の native Vaporetto tokenization が **ちょうど2 unique token**。
+2. 16 term 間で token が一切重複しない。
+3. その token 列を pre-tokenized FTS5 index に独立して配置できる。
+4. 16 term を一つの OR AST に収められる（現行 parser の OR child 上限）。
+
+文字列の見た目から2 token と推測してはいけない。Vaporetto の実出力を判定基準とする。
+
+### 4.2 探索 utility
+
+scripts/discover-r12-terms.mjs を追加した。この utility は候補語を1行1語の UTF-8 ファイルから読み、指定された native extension で vaporetto_split(?, ' ') を実行する。ちょうど2 unique token となった語だけを残し、token 集合が pairwise disjoint となる16語の組み合わせを決定的な深さ優先探索で探す。
+
+実行例:
+
+```sh
+node scripts/discover-r12-terms.mjs \
+  native/sqlite-vaporetto/libsqlite_vaporetto.so \
+  /path/to/r12-candidate-terms.txt
+```
+
+候補ファイルには、検索候補として妥当な日本語語句を1行ずつ置く。空行と # で始まるコメント行は無視される。utility は次を JSON で出力する。
+
+- 入力候補数
+- 2 unique token 条件を満たした候補数
+- 16語の disjoint set が発見できたか
+- 発見した場合の term / token 対応
+- 条件を満たさなかった候補と tokenization 結果
+
+16語を発見できなければ exit code 1 とする。これは「日本語 tokenizer で実現不可能」という証明ではなく、与えた候補集合では発見できなかったことだけを意味する。候補集合を広げるか、tokenization の条件を再検討する必要がある。
+
+### 4.3 現時点の状態と次の確認
+
+- utility は追加済みだが、実際の native extension と候補語ファイルを使った実行結果はまだない。
+- この実行環境には利用者のローカル native extension と候補語 corpus がないため、tokenizer feasibility の結果を推測で記録しない。
+- 次の段階では、利用者環境で utility を実行し、JSON output を確認する。16語が見つかった場合は、その term/token 対応を使って R12 fixture を構築する。見つからなかった場合は候補語 corpus を拡張して再探索する。
+- R12 の fixture が成立するまでは、742.5 > 700 という算術上の可能性を、実 tokenizer で再現済みの結果として扱わない。
+- production ranking、score weight、Boolean branch semantics は変更しない。
