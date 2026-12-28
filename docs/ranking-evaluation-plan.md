@@ -478,10 +478,9 @@ R05 は以下の3行を使う。
 - ソース変更ではなく test-only helper と tests。ランキング実装・重みは変更していない。ローカル test/build は未実行であり、利用者による検証が必要。
 ### 次回再開時の手順
 
-1. この文書とリンク先の現行コードを読み直し、main の変更で内容が古くなっていないか確認する。
-2. `test/support/ranking-evaluation-fixture.mjs` を新設し、source DB と Japanese FTS index を別々に構築する。native extension で query term を tokenize し、scenario の token 列を制御する。
-3. まず R01–R04 と R05 の fixture / integration test を追加し、候補集合 assertion と pairwise ranking assertion を分離する。
-4. 続いて R06–R12 を追加する。R12 は tokenizer の2 unique token / term・term間非重複の setup assertion を必須とする。
-5. テストは `OcrSearch` の public API と実 Worker を通し、required Japanese mode で実行する。extension がない場合の skip は既存テスト方針に合わせる。
-6. 実装後、利用者がローカルで `npm test`（必要なら `npm run build`）を実行し、結果を共有する。こちらではローカル build / test を実行しない。
-7. 期待順位と現行結果の差を記録し、ランキング方式の変更が必要かを判断する。結果を見ずに重みや仕様を変更しない。
+1. この文書と PR #18 の差分を確認し、今回追加した fixture builder と R01–R05 integration test の内容を再読する。
+2. 利用者がローカルで `npm test` を実行し、R01–R05 の成否と既存回帰テストへの影響を確認する。こちらではローカル build / test を実行しない。
+3. 失敗があれば実行結果とローカル native extension / Node 環境を基に原因を切り分け、テスト設計か fixture の誤りを修正する。
+4. R01–R05 が通った後、R06–R12 の integration test を追加する。R12 は tokenizer の2 unique token / term・term間非重複の setup assertion を必須とする。
+5. 候補集合 assertion と pairwise ranking assertion を分離し、score 数値を public API 契約にしない。
+6. 期待順位と現行結果の差を記録し、ランキング方式の変更が必要かを判断する。結果を見ずに重みや仕様を変更しない。
