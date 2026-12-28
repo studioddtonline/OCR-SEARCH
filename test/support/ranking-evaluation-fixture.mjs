@@ -1,18 +1,17 @@
-import { readFileSync } from "node:fs";
-import { mkdtempSync, rmSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 
 const INDEXED_AT = "2026-01-01T00:00:00.000Z";
-const SEARCHABLE_TOKEN = /[\\p{L}\\p{N}]/u;
+const SEARCHABLE_TOKEN = /[\p{L}\p{N}]/u;
 const supportDir = dirname(fileURLToPath(import.meta.url));
 const projectRoot = resolve(supportDir, "../..");
 
 function searchableTokens(value) {
   return String(value ?? "")
-    .split(/\\s+/u)
+    .split(/\s+/u)
     .filter((token) => token.length > 0 && SEARCHABLE_TOKEN.test(token));
 }
 
@@ -49,7 +48,7 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
     for (const term of new Set(terms)) {
       const tokens = searchableTokens(tokenize.get(term)?.tokens);
       if (tokens.length === 0) {
-        throw new Error(`Vaporetto returned no searchable tokens for ranking term: ${term}`);
+        throw new Error(\`Vaporetto returned no searchable tokens for ranking term: \${term}\`);
       }
       termTokens.set(term, tokens);
     }
@@ -59,7 +58,7 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
       throw new TypeError("Ranking fixture rows callback must return an array");
     }
 
-    indexDb.exec(`
+    indexDb.exec(\`
       CREATE TABLE japanese_search_meta (
         singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
         schema_version INTEGER NOT NULL,
@@ -77,7 +76,7 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
       );
       CREATE VIRTUAL TABLE japanese_fts
         USING fts5(search_text, content='', tokenize='unicode61');
-    `);
+    \`);
 
     database = new DatabaseSync(":memory:");
     database.exec(readFileSync(
@@ -103,10 +102,10 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
       ids.add(row.id);
       if (!Array.isArray(row.japaneseTokens) ||
           row.japaneseTokens.some(token => typeof token !== "string" || token.length === 0)) {
-        throw new TypeError(`Ranking fixture row ${row.id} requires a Japanese token string array`);
+        throw new TypeError(\`Ranking fixture row \${row.id} requires a Japanese token string array\`);
       }
       const label = row.label ?? "ranking-fixture";
-      const fileName = row.fileName ?? `${String(row.id).padStart(3, "0")}.webp`;
+      const fileName = row.fileName ?? \`\${String(row.id).padStart(3, "0")}.webp\`;
       const ocrText = row.ocrText ?? "";
       const reviewed = row.reviewed ?? 0;
       insertSource.run(row.id, label, fileName, ocrText, reviewed);
