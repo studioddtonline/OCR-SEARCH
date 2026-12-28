@@ -581,3 +581,21 @@ seed term の組み合わせだけで条件を満たすと仮定してはなら�
 - Correction: replace the destructuring assignment with explicit indexed assignments using non-null assertions after the length assertion (`a = candidates[0]!`, `x = candidates[1]!`). This preserves the runtime fixture selection and adds no ranking behavior change.
 - Correction commit: `f995e7088961287343c4378336a6b4a6149dfdfe`.
 - **Current status:** the correction has been pushed to the PR branch. CI for the corrected head has not yet been verified. Do not request local `npm test` until both Node.js matrix jobs pass typecheck, tests, build, and package smoke.
+
+
+### 2026-12-28 — R06–R11 CI / local verification completed
+
+- Corrected head SHA: `1669eea79f8b5773963d799cce04dbb8901aae4e`.
+- GitHub Actions run #179: https://github.com/studioddtonline/OCR-SEARCH/actions/runs/52318816257 — overall success.
+- Both Node.js 24.x and 26.x matrix jobs passed every step: locked dependency install, pinned native extension install and verification, Typecheck, regression/integration tests, package build, and pack/install/package smoke test.
+- The user ran `npm test` locally at the same head SHA and reported: 96 passed, 0 failed, 0 cancelled, 0 skipped. R06–R11 all passed in that run.
+- This completes CI and user-local verification for R06–R11. R01–R05 had already passed CI and local validation at the earlier baseline; the current full local suite includes those tests as well.
+- The earlier run #178 failure was limited to a TypeScript indexed-array narrowing issue in the R11 test fixture. The correction did not alter fixture selection semantics or production ranking code.
+- No production ranking implementation or score weights have been changed.
+
+#### Next work
+
+1. R06–R11 are closed as verified characterization tests.
+2. Proceed with the deferred R12 tokenizer candidate-discovery investigation. Do not assume a suitable set of 16 disjoint two-token terms exists; prove feasibility using the actual native tokenizer or document an alternative evaluation method.
+3. Keep the current OR-branch scoring mismatch as an explicit design question. R07 records current behavior; it does not endorse flattened positive-term scoring as the final ranking specification.
+4. Do not change production ranking logic or weights until the evaluation evidence and intended semantics are reviewed.
