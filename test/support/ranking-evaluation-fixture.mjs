@@ -44,16 +44,17 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows, sch
     const tokenize = indexDb.prepare(
       "SELECT vaporetto_split(?, ' ') AS tokens",
     );
+    const tokenizeTerm = (term) => searchableTokens(tokenize.get(term)?.tokens);
     const termTokens = new Map();
     for (const term of new Set(terms)) {
-      const tokens = searchableTokens(tokenize.get(term)?.tokens);
+      const tokens = tokenizeTerm(term);
       if (tokens.length === 0) {
         throw new Error("Vaporetto returned no searchable tokens for ranking term: " + term);
       }
       termTokens.set(term, tokens);
     }
 
-    const fixtureRows = rows({ termTokens });
+    const fixtureRows = rows({ termTokens, tokenizeTerm });
     if (!Array.isArray(fixtureRows)) {
       throw new TypeError("Ranking fixture rows callback must return an array");
     }
