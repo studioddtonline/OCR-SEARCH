@@ -485,3 +485,26 @@ R05 は既知の日本語 query 候補を native tokenizer に通し、そこか
 4. R01–R05 が通った後、R06–R12 の integration test を追加する。R12 は tokenizer の2 unique token / term・term間非重複の setup assertion を必須とする。
 5. 候補集合 assertion と pairwise ranking assertion を分離し、score 数値を public API 契約にしない。
 6. 期待順位と現行結果の差を記録し、ランキング方式の変更が必要かを判断する。結果を見ずに重みや仕様を変更しない。
+
+
+### 2026-12-28 — GitHub Actions CI の初回失敗と修正
+
+- PR #18 の head commit `a8ca913ece67089b82c9e2245566cf1cce7192f9` に対する GitHub Actions run #172（`pull_request`）を調査。
+- CI workflow は `.github/workflows/ci.yml`、GitHub API 上の workflow state は `active`。PR イベントで CI は正常に起動しており、「Actions が無効」「workflow trigger が PR を拾わない」という問題ではなかった。
+- Node.js 24.x / 26.x の両 matrix job で `npm ci`、sqlite-vaporetto v0.4.0 の install、native extension check は成功。
+- 両 job とも `npm run typecheck` で同一の TypeScript エラーにより失敗し、`npm test`、build、package smoke test は未実行（skipped）。
+  - `test/ocr-search-api.test.ts(154,14)`: destructured `termTokens` implicitly has type `any`。
+  - `test/ocr-search-api.test.ts(213,14)`: destructured `termTokens` implicitly has type `any`。
+  - `test/ocr-search-api.test.ts(213,26)`: destructured `tokenizeTerm` implicitly has type `any`。
+- 原因: `createRankingEvaluationFixture` は JavaScript module（.mjs）であり、TypeScript test から import した `rows` callback の引数型が推論されず、destructuring parameter が implicit any になった。
+- 修正: `test/ocr-search-api.test.ts` に `RankingFixtureRowsContext` を定義し、R01–R04 と R05 の callback parameter に明示的に適用する。型は `termTokens: Map<string, string[]>`、`tokenizeTerm: (term: string) => string[]`。
+- この修正は test-only の型注釈であり、fixture の実行時挙動・ランキング実装・重み・期待順位は変更しない。
+- この更新時点では修正後 CI の結果は未確認。push 後に GitHub Actions が新 head SHA で typecheck を通過するか確認し、typecheck が通って初めて test 実行結果を評価する。ローカル npm test はまだ依頼しない。
+
+#### CI 調査の再開手順
+
+1. PR #18 の最新 head SHA と workflow run を取得する。
+2. 最新 run の Node.js 24.x / 26.x 両方で Typecheck が成功していることを確認する。
+3. Typecheck 成功後、Regression and integration tests の結果を確認する。失敗時は該当 job log を読み、fixture/test の問題か既存回帰かを分離する。
+4. CI の test が成功するまでは R01–R05 を「CI 未検証」とし、R06–R12 の追加および利用者のローカル検証依頼を保留する。
+5. CI が通過した後に、利用者へローカル環境での確認を依頼する。
