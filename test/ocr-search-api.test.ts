@@ -273,6 +273,193 @@ test("ranking evaluation exposes positive-term scoring from an unsuccessful OR b
   }
 });
 
+
+test("R06 AND ranking sums per-term evidence while preserving the full candidate set", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const seeds = ["東京特許許可局", "機動警察パトレイバー", "攻殻機動隊", "押井守健在"];
+  let a = ""; let b = "";
+  const fixture = createRankingEvaluationFixture({
+    extensionPath, terms: seeds,
+    rows: ({ termTokens }: RankingFixtureRowsContext) => {
+      const pairs = seeds.flatMap((left, i) => seeds.slice(i + 1).map(right => ({
+        left, right, lt: [...new Set(termTokens.get(left)!)], rt: [...new Set(termTokens.get(right)!)]
+      })));
+      const pair = pairs.find(p => p.lt.length > 1 && p.rt.length > 1 && p.lt.every(t => !p.rt.includes(t)));
+      assert.ok(pair, "R06 requires two multi-token terms with disjoint token sets");
+      a = pair.left; b = pair.right;
+      const at = pair.lt; const bt = pair.rt;
+      const separated = (tokens: string[]) => tokens.flatMap(token => [token, "rankfixturefiller"]);
+      return [
+        { id: 1, ocrText: "strong " + a, japaneseTokens: [...at, ...bt] },
+        { id: 2, ocrText: "no OCR exact match", japaneseTokens: [...separated(at), ...separated(bt)] },
+        { id: 3, ocrText: "no OCR exact match", japaneseTokens: [at[0]!, ...bt] },
+        { id: 4, ocrText: "strong " + a, japaneseTokens: [...at] },
+      ];
+    },
+  });
+  const search = new OcrSearch({ database: fixture.database, japanese: {
+    indexPath: fixture.indexPath, extensionPath: fixture.extensionPath, busyTimeoutMs: 500, required: true,
+  }});
+  try {
+    await search.ready();
+    const result = await search.search({ query: { type: "and", nodes: [
+      { type: "term", value: a }, { type: "term", value: b },
+    ]}, limit: 10 });
+    assert.deepEqual(result.results.map(row => row.id), [1, 3, 2]);
+    assert.equal(result.results.some(row => row.id === 4), false);
+    assert.equal(result.returned, 3);
+  } finally { search.close(); fixture.close(); }
+});
+
+test("R07 nested Boolean AST preserves candidate semantics independently of flattened scoring", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const seeds = ["東京特許許可局", "機動警察パトレイバー", "攻殻機動隊", "押井守健在"];
+  let terms: string[] = [];
+  const fixture = createRankingEvaluationFixture({
+    extensionPath, terms: seeds,
+    rows: ({ termTokens, tokenizeTerm }: RankingFixtureRowsContext) => {
+      const tokens = [...new Set(seeds.flatMap(term => termTokens.get(term)!))]
+        .filter(token => tokenizeTerm(token).join("") === token);
+      terms = tokens.slice(0, 3);
+      assert.equal(terms.length, 3, "R07 needs three distinct standalone tokens");
+      const [a, b, c] = terms;
+      return [
+        { id: 1, ocrText: "nested fixture", japaneseTokens: [a!, b!] },
+        { id: 2, ocrText: "nested fixture", japaneseTokens: [c!] },
+        { id: 3, ocrText: "nested fixture", japaneseTokens: [a!, c!] },
+        { id: 4, ocrText: "nested fixture", japaneseTokens: [a!, b!, c!] },
+      ];
+    },
+  });
+  const [a, b, c] = terms;
+  const search = new OcrSearch({ database: fixture.database, japanese: {
+    indexPath: fixture.indexPath, extensionPath: fixture.extensionPath, busyTimeoutMs: 500, required: true,
+  }});
+  try {
+    await search.ready();
+    const result = await search.search({ query: { type: "or", nodes: [
+      { type: "and", nodes: [{ type: "term", value: a! }, { type: "term", value: b! }] },
+      { type: "term", value: c! },
+    ]}, limit: 10 });
+    assert.deepEqual([...result.results.map(row => row.id)].sort((x,y) => x-y), [1,2,3,4]);
+    assert.deepEqual(result.results.map(row => row.id), [4,1,3,2]);
+  } finally { search.close(); fixture.close(); }
+});
+
+test("R08 phrase AST requires adjacent ordered tokens and uses its current phrase score", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const query = "東京特許許可局";
+  const fixture = createRankingEvaluationFixture({
+    extensionPath, terms: [query],
+    rows: ({ termTokens }: RankingFixtureRowsContext) => {
+      const tokens = [...new Set(termTokens.get(query)!)];
+      assert.ok(tokens.length > 1, "R08 requires multiple unique phrase tokens");
+      return [
+        { id: 1, ocrText: "phrase absent", japaneseTokens: tokens },
+        { id: 2, ocrText: "OCR " + query, japaneseTokens: tokens },
+        { id: 3, ocrText: "phrase absent", japaneseTokens: tokens.flatMap(t => [t, "rankfixturefiller"]) },
+      ];
+    },
+  });
+  const search = new OcrSearch({ database: fixture.database, japanese: {
+    indexPath: fixture.indexPath, extensionPath: fixture.extensionPath, busyTimeoutMs: 500, required: true,
+  }});
+  try {
+    await search.ready();
+    const result = await search.search({ query: { type: "term", value: query, match: "phrase" }, limit: 10 });
+    assert.deepEqual(result.results.map(row => row.id), [2,1]);
+    assert.equal(result.returned, 2);
+  } finally { search.close(); fixture.close(); }
+});
+
+test("R09 reviewed and NULL reviewed rows share the reviewed tie-break class", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const query = "東京特許許可局";
+  const fixture = createRankingEvaluationFixture({
+    extensionPath, terms: [query], schemaFile: "ocr-search-schema-nullable-reviewed.sql",
+    rows: ({ termTokens }: RankingFixtureRowsContext) => [
+      { id: 30, ocrText: query, japaneseTokens: termTokens.get(query)!, reviewed: 0 },
+      { id: 20, ocrText: query, japaneseTokens: termTokens.get(query)!, reviewed: 1 },
+      { id: 10, ocrText: query, japaneseTokens: termTokens.get(query)!, reviewed: null },
+    ],
+  });
+  const search = new OcrSearch({ database: fixture.database, japanese: {
+    indexPath: fixture.indexPath, extensionPath: fixture.extensionPath, busyTimeoutMs: 500, required: true,
+  }});
+  try {
+    await search.ready();
+    const result = await search.search({ query, limit: 10 });
+    assert.deepEqual(result.results.map(row => row.id), [10,20,30]);
+  } finally { search.close(); fixture.close(); }
+});
+
+test("R10 identical relevance and reviewed state use stable ID order across offset pages", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const query = "東京特許許可局";
+  const fixture = createRankingEvaluationFixture({
+    extensionPath, terms: [query],
+    rows: ({ termTokens }: RankingFixtureRowsContext) => [
+      { id: 40, ocrText: query, japaneseTokens: termTokens.get(query)!, reviewed: 1 },
+      { id: 10, ocrText: query, japaneseTokens: termTokens.get(query)!, reviewed: 1 },
+      { id: 30, ocrText: query, japaneseTokens: termTokens.get(query)!, reviewed: 1 },
+    ],
+  });
+  const search = new OcrSearch({ database: fixture.database, japanese: {
+    indexPath: fixture.indexPath, extensionPath: fixture.extensionPath, busyTimeoutMs: 500, required: true,
+  }});
+  try {
+    await search.ready();
+    const first = await search.search({ query, limit: 2 });
+    const second = await search.search({ query, limit: 2, offset: 2 });
+    assert.deepEqual(first.results.map(row => row.id), [10,30]);
+    assert.deepEqual(second.results.map(row => row.id), [40]);
+    assert.deepEqual([...first.results, ...second.results].map(row => row.id), [10,30,40]);
+  } finally { search.close(); fixture.close(); }
+});
+
+test("R11 duplicate positive terms are scored once and NOT terms remain exclusion-only", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const seeds = ["東京特許許可局", "機動警察パトレイバー", "攻殻機動隊", "押井守健在"];
+  let a = ""; let x = "";
+  const fixture = createRankingEvaluationFixture({
+    extensionPath, terms: seeds,
+    rows: ({ termTokens, tokenizeTerm }: RankingFixtureRowsContext) => {
+      const candidates = [...new Set(seeds.flatMap(term => termTokens.get(term)!))]
+        .filter(token => tokenizeTerm(token).join("") === token);
+      assert.ok(candidates.length >= 2, "R11 needs two standalone tokens");
+      [a, x] = candidates;
+      return [
+        { id: 1, ocrText: "duplicate fixture", japaneseTokens: [a] },
+        { id: 2, ocrText: "excluded fixture", japaneseTokens: [a, x] },
+        { id: 3, ocrText: "duplicate fixture", japaneseTokens: [a] },
+      ];
+    },
+  });
+  const search = new OcrSearch({ database: fixture.database, japanese: {
+    indexPath: fixture.indexPath, extensionPath: fixture.extensionPath, busyTimeoutMs: 500, required: true,
+  }});
+  try {
+    await search.ready();
+    const single = await search.search({ query: { type: "term", value: a }, limit: 10 });
+    const duplicate = await search.search({ query: { type: "and", nodes: [
+      { type: "term", value: a }, { type: "term", value: a },
+    ]}, limit: 10 });
+    const negative = await search.search({ query: { type: "and", nodes: [
+      { type: "term", value: a }, { type: "not", node: { type: "term", value: x } },
+    ]}, limit: 10 });
+    assert.deepEqual(duplicate.results.map(row => row.id), single.results.map(row => row.id));
+    assert.deepEqual(negative.results.map(row => row.id), [1,3]);
+    assert.equal(negative.results.some(row => row.id === 2), false);
+  } finally { search.close(); fixture.close(); }
+});
+
+
 test("Japanese index is optional and standard search remains available when it is disabled", async () => {
   const database = createStandardSearchFixture("keyset-pagination");
   const search = new OcrSearch({ database });
