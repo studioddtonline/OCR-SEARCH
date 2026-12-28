@@ -386,6 +386,34 @@ AND / OR / NOT の論理意味を保ちながら、どの条件が成立した�
 
 実データの順位が人工 fixture の期待と異なる場合、ただちに実装不具合とみなさず、検索意図・OCR ノイズ・tokenization・index freshness を切り分ける。
 
+
+### 5.4 R01–R05 の fixture / integration test 初版
+
+2026-12-28 に、以下の test-only 実装を追加した。
+
+- test/support/ranking-evaluation-fixture.mjs
+  - native extension の vaporetto_split で指定 query term を実 tokenization する。
+  - OCR source DB と Japanese index を別々に構築し、同じ source ID を同期する。
+  - OCR 本文と Japanese token sequence を独立に指定できる。
+  - source DB schema を選択可能にし、nullable reviewed schema も後続ケースで利用できる。
+  - 一時 index / source DB の cleanup を fixture handle に集約する。
+- test/ocr-search-api.test.ts
+  - R01–R04: OCR substring、Japanese token phrase、全 token 非隣接、partial token の一致クラスを実 Worker 経由で比較する。
+  - R05: (A AND NOT X) OR B の branch counterexample を実 Worker 経由で再現する。
+  - Japanese search は required: true とし、standard-only fallback を許可しない。
+
+R01–R04 は現行順位の期待 ID を [1, 2, 3, 4, 5] とする。これは 700 / 500 / 300 / 100 / partial の順序を表す。score 数値は public result に露出させず、順位と候補数を assertion する。
+
+R05 は以下の3行を使う。
+
+- row 1: A, X, B が存在。左 branch は NOT X により失敗し、右 branch B で候補になる。
+- row 2: B のみ存在。右 branch B で候補になる。
+- row 3: A, B が存在し X は不在。左右両 branch で候補になる。
+
+現行方式では A と B が positive term list に平坦化されるため、row 1 と row 3 は同じ relevance score になる。ID tie-break により期待順位は [1, 3, 2]。row 1 が row 2 より上位になることが、成立していない A branch の加点を検出する観測点である。
+
+**検証境界:** 変更は GitHub 上の branch に追加した。利用者のローカル build / test は実行していない。したがって、これらのテストが pass したとはまだ判断しない。native extension が存在しない環境では既存 Japanese integration test と同様に skip する。
+
 ## 6. 未決事項
 
 以下は評価結果を得てから決める。現時点では変更しない。
@@ -442,6 +470,12 @@ AND / OR / NOT の論理意味を保ちながら、どの条件が成立した�
 
 - R01–R12 の具体的な論理条件と数値例が揃ったため、次回手順を「fixture builder と public API integration test の実装」に更新。次の実装単位は R01–R05 とし、結果を確認してから残りのケースを追加する。
 
+
+- R01–R04 の一致クラスを制御できる複数行 fixture builder を追加。native extension で query term を tokenization し、OCR source DB と Japanese FTS index を同期 ID で構築する。
+- R01–R04 の public OcrSearch API integration test を追加。OCR substring / token phrase / all-token non-adjacent / partial-token の候補と順位を検証する。
+- R05 の (A AND NOT X) OR B counterexample integration test を追加。成立しなかった A branch の term が現行 positive-term flattening により加点され、row 1 が B のみの row 2 より上位になることを期待値として記録。
+- fixture builder は nullable reviewed schema を指定できるようにした。NULL を既定値 0 に潰さず、そのまま source / Japanese metadata に投入する。
+- ソース変更ではなく test-only helper と tests。ランキング実装・重みは変更していない。ローカル test/build は未実行であり、利用者による検証が必要。
 ### 次回再開時の手順
 
 1. この文書とリンク先の現行コードを読み直し、main の変更で内容が古くなっていないか確認する。
