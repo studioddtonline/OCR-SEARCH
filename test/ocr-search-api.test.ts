@@ -321,7 +321,7 @@ test("R07 nested Boolean AST preserves candidate semantics independently of flat
     extensionPath, terms: seeds,
     rows: ({ termTokens, tokenizeTerm }: RankingFixtureRowsContext) => {
       const tokens = [...new Set(seeds.flatMap(term => termTokens.get(term)!))]
-        .filter(token => tokenizeTerm(token).join("") === token);
+        .filter(token => { const parts = tokenizeTerm(token); return parts.length === 1 && parts[0] === token; });
       terms = tokens.slice(0, 3);
       assert.equal(terms.length, 3, "R07 needs three distinct standalone tokens");
       const [a, b, c] = terms;
@@ -431,7 +431,7 @@ test("R11 duplicate positive terms are scored once and NOT terms remain exclusio
     extensionPath, terms: seeds,
     rows: ({ termTokens, tokenizeTerm }: RankingFixtureRowsContext) => {
       const candidates = [...new Set(seeds.flatMap(term => termTokens.get(term)!))]
-        .filter(token => tokenizeTerm(token).join("") === token);
+        .filter(token => { const parts = tokenizeTerm(token); return parts.length === 1 && parts[0] === token; });
       assert.ok(candidates.length >= 2, "R11 needs two standalone tokens");
       [a, x] = candidates;
       return [
