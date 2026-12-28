@@ -23,7 +23,7 @@ function searchableTokens(value) {
  * rows receives { termTokens }, a Map from each requested term to its actual
  * Vaporetto token sequence. The returned source database is caller-owned.
  */
-export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
+export function createRankingEvaluationFixture({ extensionPath, terms, rows, schemaFile = "ocr-search-schema.sql" }) {
   if (!Array.isArray(terms) || terms.length === 0) {
     throw new TypeError("Ranking fixture requires at least one query term");
   }
@@ -73,7 +73,7 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
 
     database = new DatabaseSync(":memory:");
     database.exec(readFileSync(
-      resolve(projectRoot, "test/fixtures/ocr-search-schema.sql"),
+      resolve(projectRoot, "test/fixtures", schemaFile),
       "utf8",
     ));
 
@@ -100,7 +100,7 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
       const label = row.label ?? "ranking-fixture";
       const fileName = row.fileName ?? (String(row.id).padStart(3, "0") + ".webp");
       const ocrText = row.ocrText ?? "";
-      const reviewed = row.reviewed ?? 0;
+      const reviewed = row.reviewed === undefined ? 0 : row.reviewed;
       insertSource.run(row.id, label, fileName, ocrText, reviewed);
       insertDocument.run(row.id, label, fileName, reviewed, ocrText);
       insertJapanese.run(row.id, row.japaneseTokens.join(" "));
