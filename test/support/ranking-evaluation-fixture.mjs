@@ -48,7 +48,7 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
     for (const term of new Set(terms)) {
       const tokens = searchableTokens(tokenize.get(term)?.tokens);
       if (tokens.length === 0) {
-        throw new Error(\`Vaporetto returned no searchable tokens for ranking term: \${term}\`);
+        throw new Error("Vaporetto returned no searchable tokens for ranking term: " + term);
       }
       termTokens.set(term, tokens);
     }
@@ -58,25 +58,18 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
       throw new TypeError("Ranking fixture rows callback must return an array");
     }
 
-    indexDb.exec(\`
-      CREATE TABLE japanese_search_meta (
-        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-        schema_version INTEGER NOT NULL,
-        tokenizer TEXT NOT NULL,
-        indexed_at TEXT NOT NULL,
-        source_record_count INTEGER NOT NULL,
-        source_max_id INTEGER NOT NULL
-      );
-      CREATE TABLE japanese_documents (
-        source_id INTEGER PRIMARY KEY,
-        file_path TEXT,
-        file_name TEXT,
-        reviewed INTEGER,
-        ocr_text TEXT NOT NULL
-      );
-      CREATE VIRTUAL TABLE japanese_fts
-        USING fts5(search_text, content='', tokenize='unicode61');
-    \`);
+    indexDb.exec(
+      "CREATE TABLE japanese_search_meta (" +
+      "singleton INTEGER PRIMARY KEY CHECK (singleton = 1), " +
+      "schema_version INTEGER NOT NULL, tokenizer TEXT NOT NULL, " +
+      "indexed_at TEXT NOT NULL, source_record_count INTEGER NOT NULL, " +
+      "source_max_id INTEGER NOT NULL); " +
+      "CREATE TABLE japanese_documents (" +
+      "source_id INTEGER PRIMARY KEY, file_path TEXT, file_name TEXT, " +
+      "reviewed INTEGER, ocr_text TEXT NOT NULL); " +
+      "CREATE VIRTUAL TABLE japanese_fts " +
+      "USING fts5(search_text, content='', tokenize='unicode61');"
+    );
 
     database = new DatabaseSync(":memory:");
     database.exec(readFileSync(
@@ -102,10 +95,10 @@ export function createRankingEvaluationFixture({ extensionPath, terms, rows }) {
       ids.add(row.id);
       if (!Array.isArray(row.japaneseTokens) ||
           row.japaneseTokens.some(token => typeof token !== "string" || token.length === 0)) {
-        throw new TypeError(\`Ranking fixture row \${row.id} requires a Japanese token string array\`);
+        throw new TypeError("Ranking fixture row " + row.id + " requires a Japanese token string array");
       }
       const label = row.label ?? "ranking-fixture";
-      const fileName = row.fileName ?? \`\${String(row.id).padStart(3, "0")}.webp\`;
+      const fileName = row.fileName ?? (String(row.id).padStart(3, "0") + ".webp");
       const ocrText = row.ocrText ?? "";
       const reviewed = row.reviewed ?? 0;
       insertSource.run(row.id, label, fileName, ocrText, reviewed);
