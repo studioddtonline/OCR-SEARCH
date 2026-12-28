@@ -404,7 +404,7 @@ AND / OR / NOT の論理意味を保ちながら、どの条件が成立した�
 
 R01–R04 は現行順位の期待 ID を [1, 2, 3, 4, 5] とする。これは 700 / 500 / 300 / 100 / partial の順序を表す。score 数値は public result に露出させず、順位と候補数を assertion する。
 
-R05 は以下の3行を使う。
+R05 は既知の日本語 query 候補を native tokenizer に通し、そこから得た token のうち、単独で再 tokenization しても同じ1 tokenとなる相異なる3語を選ぶ。固定した推測 token や ASCII tokenization の仮定は置かない。以下の3行を使う。
 
 - row 1: A, X, B が存在。左 branch は NOT X により失敗し、右 branch B で候補になる。
 - row 2: B のみ存在。右 branch B で候補になる。
@@ -476,6 +476,7 @@ R05 は以下の3行を使う。
 - R05 の (A AND NOT X) OR B counterexample integration test を追加。成立しなかった A branch の term が現行 positive-term flattening により加点され、row 1 が B のみの row 2 より上位になることを期待値として記録。
 - fixture builder は nullable reviewed schema を指定できるようにした。NULL を既定値 0 に潰さず、そのまま source / Japanese metadata に投入する。
 - ソース変更ではなく test-only helper と tests。ランキング実装・重みは変更していない。ローカル test/build は未実行であり、利用者による検証が必要。
+- R05 の A / X / B は固定文字列ではなく、複数の日本語 seed query から native tokenizer が返した token を候補にし、単独で再 tokenization しても同じ1 tokenになる異なる3語を動的に選ぶ。tokenizer の辞書変更で fixture が不成立なら setup assertion で明示的に失敗する。
 ### 次回再開時の手順
 
 1. この文書と PR #18 の差分を確認し、今回追加した fixture builder と R01–R05 integration test の内容を再読する。
