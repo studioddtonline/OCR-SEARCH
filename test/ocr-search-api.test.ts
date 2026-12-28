@@ -200,31 +200,37 @@ test("ranking evaluation fixture isolates OCR substring and Japanese token match
 test("ranking evaluation exposes positive-term scoring from an unsuccessful OR branch", {
   skip: !existsSync(extensionPath),
 }, async () => {
-  const terms = ["rankbranchalpha", "rankbranchexclude", "rankbranchbeta"];
-  const a = terms[0]!;
-  const x = terms[1]!;
-  const b = terms[2]!;
+  const seedTerms = [
+    "東京特許許可局",
+    "機動警察パトレイバー",
+    "攻殻機動隊",
+    "押井守健在",
+  ];
+  let branchTerms: string[] = [];
   const fixture = createRankingEvaluationFixture({
     extensionPath,
-    terms,
-    rows: ({ termTokens }) => {
-      for (const term of terms) {
-        assert.deepEqual(
-          termTokens.get(term),
-          [term],
-          "Boolean branch fixture terms must each tokenize to one distinct token",
-        );
-      }
+    terms: seedTerms,
+    rows: ({ termTokens, tokenizeTerm }) => {
+      const candidates = [...new Set(seedTerms.flatMap(term => termTokens.get(term)!))];
+      branchTerms = candidates.filter(token => {
+        const standalone = tokenizeTerm(token);
+        return standalone.length === 1 && standalone[0] === token;
+      }).slice(0, 3);
+      assert.equal(branchTerms.length, 3, "fixture needs three distinct standalone Vaporetto tokens");
+      const [a, x, b] = branchTerms;
       return [
         // A AND NOT X is false, but B makes this row a candidate.
-        { id: 1, ocrText: "Boolean branch fixture", japaneseTokens: [a, x, b] },
+        { id: 1, ocrText: "Boolean branch fixture", japaneseTokens: [a!, x!, b!] },
         // This row qualifies through B only and has no A token.
-        { id: 2, ocrText: "Boolean branch fixture", japaneseTokens: [b] },
+        { id: 2, ocrText: "Boolean branch fixture", japaneseTokens: [b!] },
         // This row qualifies through both the left and right branches.
-        { id: 3, ocrText: "Boolean branch fixture", japaneseTokens: [a, b] },
+        { id: 3, ocrText: "Boolean branch fixture", japaneseTokens: [a!, b!] },
       ];
     },
   });
+  const a = branchTerms[0]!;
+  const x = branchTerms[1]!;
+  const b = branchTerms[2]!;
   const search = new OcrSearch({
     database: fixture.database,
     japanese: {
