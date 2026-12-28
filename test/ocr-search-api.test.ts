@@ -7,6 +7,7 @@ import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { createStandardSearchFixture } from "./support/standard-search-fixture.mjs";
 import { createJapaneseSearchFixtureIndex } from "./support/japanese-search-fixture.mjs";
+import { createRankingEvaluationFixture } from "./support/ranking-evaluation-fixture.mjs";
 import { OcrSearch } from "../src/ocr-search.js";
 import { OcrSearchError, SearchUnavailableError } from "../src/errors.js";
 import { isReviewed } from "../src/reviewed.js";
@@ -139,6 +140,123 @@ test("one AST term matches the Japanese FTS index and returns the live source ro
     search.close();
     database.close();
     rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+
+test("ranking evaluation fixture isolates OCR substring and Japanese token match classes", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const query = "東京特許許可局";
+  const fixture = createRankingEvaluationFixture({
+    extensionPath,
+    terms: [query],
+    rows: ({ termTokens }) => {
+      const tokens = termTokens.get(query)!;
+      const uniqueTokens = [...new Set(tokens)];
+      assert.ok(uniqueTokens.length > 1, "ranking query must have multiple unique Vaporetto tokens");
+      assert.equal(uniqueTokens.length, tokens.length, "ranking query tokens must be unique for this controlled fixture");
+      const separated = uniqueTokens.flatMap(token => [token, "rankfixturefiller"]);
+      return [
+        { id: 1, ocrText: "OCR exact: " + query, japaneseTokens: tokens },
+        { id: 2, ocrText: "OCR exact: " + query, japaneseTokens: separated },
+        { id: 3, ocrText: "No OCR substring match", japaneseTokens: tokens },
+        { id: 4, ocrText: "No OCR substring match", japaneseTokens: separated },
+        { id: 5, ocrText: "No OCR substring match", japaneseTokens: [uniqueTokens[0]!] },
+        { id: 6, ocrText: "Unrelated OCR", japaneseTokens: ["rankfixtureunrelated"] },
+      ];
+    },
+  });
+  const search = new OcrSearch({
+    database: fixture.database,
+    japanese: {
+      indexPath: fixture.indexPath,
+      extensionPath: fixture.extensionPath,
+      busyTimeoutMs: 500,
+      required: true,
+    },
+  });
+  try {
+    await search.ready();
+    const result = await search.search({
+      query: { type: "term", value: query },
+      limit: 10,
+      includeTotalCount: true,
+    });
+    // The score classes are 700 (OCR + phrase + all tokens), 500 (OCR +
+    // all tokens), 300 (phrase + all tokens), 100 (all tokens), then a
+    // fractional partial-token score. Scores are intentionally not exposed.
+    assert.deepEqual(result.results.map(row => row.id), [1, 2, 3, 4, 5]);
+    assert.equal(result.totalCount, 5);
+    assert.equal(result.returned, 5);
+    assert.equal(result.results.some(row => row.id === 6), false);
+    assert.equal("score" in (result.results[0] ?? {}), false);
+  } finally {
+    search.close();
+    fixture.close();
+  }
+});
+
+test("ranking evaluation exposes positive-term scoring from an unsuccessful OR branch", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const terms = ["rankbranchalpha", "rankbranchexclude", "rankbranchbeta"];
+  const [a, x, b] = terms;
+  const fixture = createRankingEvaluationFixture({
+    extensionPath,
+    terms,
+    rows: ({ termTokens }) => {
+      for (const term of terms) {
+        assert.deepEqual(
+          termTokens.get(term),
+          [term],
+          "Boolean branch fixture terms must each tokenize to one distinct token",
+        );
+      }
+      return [
+        // A AND NOT X is false, but B makes this row a candidate.
+        { id: 1, ocrText: "Boolean branch fixture", japaneseTokens: [a, x, b] },
+        // This row qualifies through B only and has no A token.
+        { id: 2, ocrText: "Boolean branch fixture", japaneseTokens: [b] },
+        // This row qualifies through both the left and right branches.
+        { id: 3, ocrText: "Boolean branch fixture", japaneseTokens: [a, b] },
+      ];
+    },
+  });
+  const search = new OcrSearch({
+    database: fixture.database,
+    japanese: {
+      indexPath: fixture.indexPath,
+      extensionPath: fixture.extensionPath,
+      busyTimeoutMs: 500,
+      required: true,
+    },
+  });
+  try {
+    await search.ready();
+    const result = await search.search({
+      query: {
+        type: "or",
+        nodes: [
+          {
+            type: "and",
+            nodes: [
+              { type: "term", value: a },
+              { type: "not", node: { type: "term", value: x } },
+            ],
+          },
+          { type: "term", value: b },
+        ],
+      },
+      limit: 10,
+    });
+    // Rows 1 and 3 receive the same current relevance contribution: A and B
+    // are both flattened into positive terms, even though A's branch fails
+    // for row 1. ID is the subsequent deterministic tie-break.
+    assert.deepEqual(result.results.map(row => row.id), [1, 3, 2]);
+  } finally {
+    search.close();
+    fixture.close();
   }
 });
 
