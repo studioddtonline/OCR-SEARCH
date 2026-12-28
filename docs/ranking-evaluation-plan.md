@@ -526,3 +526,14 @@ R05 は既知の日本語 query 候補を native tokenizer に通し、そこか
 2. Node.js 24.x / 26.x の両方で Typecheck、全テスト、Build、package verification が成功することを確認する。
 3. 全 CI 成功後に、利用者へローカル `npm test` の確認を依頼する。
 4. その結果を確認してから R06–R12 に進む。
+
+
+### 2026-12-28 — R01–R05 の CI / ローカル検証完了
+
+- README の package link 修正後の GitHub Actions run #174（head: `b16552169ff7ebb2f06514f5aef0d4412ed996e6`）は success。
+- Node.js 24.x / 26.x の両 matrix job で、native extension install / verification、Typecheck、Regression and integration tests、Build、Pack / install / package smoke test の全 step が success。
+- 両 CI job の test step は R01–R05 を含む全 90 tests を実行し、pass。skip は 0。
+- 利用者のローカル環境でも同一 head SHA にて `npm test` を実行し、90 passed、0 failed、0 skipped を確認した（2026-12-28 に利用者が実行結果を共有）。
+- これにより R01–R05 の test-only fixture / public API integration test は CI と利用者ローカルの両方で確認済み。
+- ランキング実装・score weights・production behavior は変更していない。
+- 次工程は R06–R12 の fixture / integration test 追加。各ケースで candidate-set assertions と pairwise ranking assertions を分離し、実装変更は評価結果を見てから判断する。
