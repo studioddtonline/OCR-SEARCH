@@ -508,3 +508,21 @@ R05 は既知の日本語 query 候補を native tokenizer に通し、そこか
 3. Typecheck 成功後、Regression and integration tests の結果を確認する。失敗時は該当 job log を読み、fixture/test の問題か既存回帰かを分離する。
 4. CI の test が成功するまでは R01–R05 を「CI 未検証」とし、R06–R12 の追加および利用者のローカル検証依頼を保留する。
 5. CI が通過した後に、利用者へローカル環境での確認を依頼する。
+
+
+### 2026-12-28 — package smoke test の Markdown link failure
+
+- 修正後 CI run #173 は両 Node.js matrix で Typecheck、Regression and integration tests、Build まで成功した。
+- `npm test`: Node.js 24.x / 26.x ともに 90 passed、0 failed、0 skipped。
+- 最終の package verification で、公開 README の相対リンク `./docs/ranking-evaluation-plan.md` が npm tarball 内に存在しないため失敗した。ランキングのテストや実装の失敗ではない。
+- 原因: `package.json` の `files` allowlist は `docs/japanese-search.md` だけを公開し、ランキング評価計画はリポジトリ内の開発・検討ドキュメントとして tarball に含めていない。一方 README は npm tarball に含まれるため、その相対リンクは package 内で解決できなかった。
+- 方針: 内部のランキング評価計画を npm package に追加せず、README のリンクを GitHub の `main` 上の絶対 URL に変更する。これは既存の regression baseline / test matrix の README リンクと同じ構成であり、npm package の内容・公開範囲を増やさない。
+- この更新時点で README 修正後の CI は未実行。新しい run で package verification を含む全 job が成功するまで、CI 完了とは扱わない。
+- R01–R05 は run #173 のテスト工程で両 Node.js matrix とも実行され、全体 90 passed / 0 failed / 0 skipped。package verification の失敗とは独立している。ただし PR 全体の CI は failure のまま。
+
+#### 再開条件
+
+1. README のリンク変更後に PR #18 の CI が再実行されることを確認する。
+2. Node.js 24.x / 26.x の両方で Typecheck、全テスト、Build、package verification が成功することを確認する。
+3. 全 CI 成功後に、利用者へローカル `npm test` の確認を依頼する。
+4. その結果を確認してから R06–R12 に進む。
