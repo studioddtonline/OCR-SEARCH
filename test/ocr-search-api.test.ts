@@ -201,7 +201,9 @@ test("ranking evaluation exposes positive-term scoring from an unsuccessful OR b
   skip: !existsSync(extensionPath),
 }, async () => {
   const terms = ["rankbranchalpha", "rankbranchexclude", "rankbranchbeta"];
-  const [a, x, b] = terms;
+  const a = terms[0]!;
+  const x = terms[1]!;
+  const b = terms[2]!;
   const fixture = createRankingEvaluationFixture({
     extensionPath,
     terms,
