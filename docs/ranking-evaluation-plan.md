@@ -571,3 +571,13 @@ seed term の組み合わせだけで条件を満たすと仮定してはなら�
 4. R06–R11 の CI / local 結果を本節に記録する。
 5. R12 の native-tokenizer candidate discovery を設計し、実行可能な fixture 条件を証明する。
 6. その後、現行方式と代替方式の評価結果を比較する。ランキング本体・weights は評価完了前に変更しない。
+
+
+### 2026-12-28 — R06–R11 CI typecheck failure and correction
+
+- GitHub Actions run #178 (head: `6526d97bfcaea6e271e720dd6420f3650fbe8bfa`) completed with failure on both Node.js 24.x and 26.x.
+- Both jobs successfully installed and verified the pinned native extension. Both then failed at the Typecheck step, before the regression/integration test step; test, build, and package smoke steps were consequently skipped.
+- Exact TypeScript diagnostic: `test/ocr-search-api.test.ts(436,8)` and `(436,11)`: `string | undefined` was not assignable to `string`. The R11 fixture assigned a dynamically filtered array's first two entries through destructuring. The preceding `assert.ok(candidates.length >= 2)` does not narrow indexed array elements under the active TypeScript settings.
+- Correction: replace the destructuring assignment with explicit indexed assignments using non-null assertions after the length assertion (`a = candidates[0]!`, `x = candidates[1]!`). This preserves the runtime fixture selection and adds no ranking behavior change.
+- Correction commit: `f995e7088961287343c4378336a6b4a6149dfdfe`.
+- **Current status:** the correction has been pushed to the PR branch. CI for the corrected head has not yet been verified. Do not request local `npm test` until both Node.js matrix jobs pass typecheck, tests, build, and package smoke.
