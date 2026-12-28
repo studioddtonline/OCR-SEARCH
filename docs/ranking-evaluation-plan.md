@@ -537,3 +537,37 @@ R05 は既知の日本語 query 候補を native tokenizer に通し、そこか
 - これにより R01–R05 の test-only fixture / public API integration test は CI と利用者ローカルの両方で確認済み。
 - ランキング実装・score weights・production behavior は変更していない。
 - 次工程は R06–R12 の fixture / integration test 追加。各ケースで candidate-set assertions と pairwise ranking assertions を分離し、実装変更は評価結果を見てから判断する。
+
+
+### 2026-12-28 — R06–R11 integration test 追加（CI / local 未検証）
+
+R01–R05 の CI と利用者ローカル検証完了を受け、test-only の追加として R06–R11 を test/ocr-search-api.test.ts に実装した。ranking production code / score weights は変更していない。
+
+- **R06 AND 集約:** native tokenizer から2つの multi-token / disjoint term を選ぶ。強い A + 全 token B、両 term の非隣接 all-token、partial A + phrase B、B を欠く行を構成する。AND の候補集合と現行合算順位を別々に assertion する。tokenizer が条件を満たさない場合は setup failure。
+- **R07 nested Boolean:** (A AND B) OR C を実 Worker 経由で評価。4つの候補 row を作り、候補集合を ID sort して [1,2,3,4] と確認したうえで、現行 term-sum / ID tie-break の順位 [4,1,3,2] を確認する。成立 branch の寄与をどう評価するかという仕様判断は保留。
+- **R08 phrase AST:** phrase token が隣接・順序一致する row のみ候補となり、非隣接 row は候補外。OCR substring も一致する row が phrase-only row より上位になる現行 700 / 300 の関係を確認。
+- **R09 reviewed tie-break:** nullable schema を使用。OCR text と token sequence が同一の reviewed=0, 1, NULL を比較し、NULL と 1 が同じ reviewed class となることを ID tie-break で確認。
+- **R10 ID tie-break / pagination:** relevance と reviewed が同一の3 row を異なる ID で作り、offset page を連結した順序が [10,30,40] となることを確認。
+- **R11 duplicate / NOT:** A AND A と単独 A の結果順が同じであり、重複 positive term が score term list で一度だけ扱われることを確認。A AND NOT X では X を持つ row が候補外となることを確認。
+
+これらは現行挙動の characterization test であり、期待順位を望ましい最終仕様と確定したものではない。特に R06 / R07 は現行合算方式を観測するためのもので、代替方式の優劣は別途評価する。
+
+**未検証:** GitHub Actions の新 head run と利用者ローカル npm test は未確認。ここでは pass と記載しない。次に最新 PR head の CI matrix（Node 24.x / 26.x）で typecheck / tests / build / package smoke を確認し、CI が全 pass した後に利用者ローカル検証を依頼する。
+
+### R12 の設計再点検
+
+R12 の算術例（15 個の partial 49.5 点 = 742.5 点が単一 700 点を超える）は score expression から導ける。しかし、現在の fixture builder は query term の実 tokenization を利用するため、次の両条件を同時に満たす16 term を動的に確保できるとはまだ証明されていない。
+
+1. 各 term が2 unique tokenへ分割される。
+2. 16 term 間で token が重複しない。
+
+seed term の組み合わせだけで条件を満たすと仮定してはならない。無理に fixture を固定すると、tokenizer の実挙動を反映しないテストになる。R12 は現時点では未実装とし、native tokenizer による候補探索（候補語生成・検査・条件を満たす16 termの選定）を独立した設計タスクとして扱う。条件を満たす候補が得られない場合は、term 数上限や token overlap を含む別の評価方法を検討し、算術例そのものを実証済みと表現しない。
+
+#### 次の再開手順（更新）
+
+1. PR #18 の最新 head SHA と Actions run を取得し、Node.js 24.x / 26.x の全 step を確認する。
+2. 失敗した場合は job log を確認し、fixture setup assumptions / TypeScript / actual ranking behavior を区別して修正する。
+3. CI が全 pass した後、利用者が同じ head SHA で npm test を実行する。assistant は利用者のローカル npm コマンドを実行しない。
+4. R06–R11 の CI / local 結果を本節に記録する。
+5. R12 の native-tokenizer candidate discovery を設計し、実行可能な fixture 条件を証明する。
+6. その後、現行方式と代替方式の評価結果を比較する。ランキング本体・weights は評価完了前に変更しない。
