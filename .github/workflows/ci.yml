@@ -32,6 +32,14 @@ jobs:
         run: npm run japanese-extension:install
       - name: Verify native extension
         run: npm run japanese-extension:check
+      - name: Discover R12 candidates with the native tokenizer
+        shell: bash
+        run: |
+          set +e
+          node scripts/discover-r12-terms.mjs native/sqlite-vaporetto/libsqlite_vaporetto.so test/fixtures/r12-vocabulary.txt --pairs
+          status=$?
+          set -e
+          if [ "$status" -gt 1 ]; then exit "$status"; fi
       - name: Typecheck
         run: npm run typecheck
       - name: Run regression and integration tests
