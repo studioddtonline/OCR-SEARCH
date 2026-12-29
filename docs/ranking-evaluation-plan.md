@@ -652,3 +652,10 @@ node scripts/discover-r12-terms.mjs \
 - 修正後の utility はまだ native extension を使った実行確認を通していない。CI run #181 は後続 push によって cancelled となり、検証結果として扱わない。
 - 利用者の OCR DB や個人データを提供する必要はない。R12 の目的は tokenizer の分割特性と score arithmetic を制御 fixture で調べることなので、公開語彙・合成語・既存テスト用語から作った候補リストで十分である。ローカル OCR corpus は候補語の現実性を高めたい場合の任意入力に限る。
 - 次の改善では、個人データに依存しない候補語リストを用意し、CI 上で discovery utility を実行して native tokenizer の実測結果を得る。候補集合で16語が見つからなければ、その事実と eligible token set を記録し、語彙集合を増やす。
+### 4.5 個人データ不要の候補生成と CI 実測
+
+- `test/fixtures/r12-vocabulary.txt` に、一般的な日本語語彙を synthetic candidate atom として追加した。実 OCR 由来の語句は含めない。
+- discovery utility に `--pairs` を追加した。この mode は vocabulary atom の全ての異なる組み合わせを連結し、生成された候補語を native tokenizer に通す。tokenization 結果がちょうど2 unique token の候補から、token-disjoint な16語を探索する。
+- CI workflow に native extension の検証後、上記 corpus を使って utility を実行する step を追加した。16語が見つからない場合（exit 1）は探索結果をログに残して CI を継続し、utility / extension の実行エラー（exit 2）は CI failure とする。
+- これにより、ローカル OCR DB やローカル由来の候補語ファイルを提供しなくても、CI の pinned native extension で R12 の tokenizer feasibility を測定できる。
+- 初回 CI の出力で16語が見つからない場合は、一般語彙 atom を増やす。見つかった場合は選択された term/token の組み合わせを fixture に固定せず、既存 fixture builder で native tokenizer から再取得して R12 の Worker integration test を作る。
