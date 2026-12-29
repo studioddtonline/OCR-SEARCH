@@ -69,6 +69,9 @@ if (!extensionArg || !termsFile) {
         .map(item => ({ term: item.term, tokenCount: item.tokens.length, tokens: item.tokens })),
     }, null, 2) + "\n");
     if (!found) process.exitCode = 1;
+  } catch (error) {
+    console.error(error instanceof Error ? error.stack : String(error));
+    process.exitCode = 2;
   } finally {
     db.close();
   }
