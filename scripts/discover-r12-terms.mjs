@@ -15,7 +15,7 @@ if (!extensionArg || !termsFile) {
 } else {
   const extensionPath = resolve(extensionArg);
   const candidates = [...new Set(readFileSync(resolve(termsFile), "utf8")
-    .split(/\\r?\\n/u)
+    .split(/\r?\n/u)
     .map(line => line.trim())
     .filter(line => line.length > 0 && !line.startsWith("#")))];
 
@@ -25,7 +25,7 @@ if (!extensionArg || !termsFile) {
     db.enableLoadExtension(false);
     const split = db.prepare("SELECT vaporetto_split(?, ' ') AS tokens");
     const tokenized = candidates.map(term => {
-      const raw = String(split.get(term)?.tokens ?? "").split(/\\s+/u).filter(Boolean);
+      const raw = String(split.get(term)?.tokens ?? "").split(/\s+/u).filter(Boolean);
       const tokens = [...new Set(raw)];
       return { term, tokens };
     });
@@ -58,7 +58,7 @@ if (!extensionArg || !termsFile) {
       eligible: eligible.map(item => ({ term: item.term, tokens: item.tokens })),
       rejected: tokenized.filter(item => item.tokens.length !== 2)
         .map(item => ({ term: item.term, tokenCount: item.tokens.length, tokens: item.tokens })),
-    }, null, 2) + "\\n");
+    }, null, 2) + "\n");
     if (!found) process.exitCode = 1;
   } finally {
     db.close();
