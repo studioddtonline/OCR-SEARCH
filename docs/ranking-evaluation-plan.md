@@ -646,3 +646,9 @@ node scripts/discover-r12-terms.mjs \
 - 次の段階では、利用者環境で utility を実行し、JSON output を確認する。16語が見つかった場合は、その term/token 対応を使って R12 fixture を構築する。見つからなかった場合は候補語 corpus を拡張して再探索する。
 - R12 の fixture が成立するまでは、742.5 > 700 という算術上の可能性を、実 tokenizer で再現済みの結果として扱わない。
 - production ranking、score weight、Boolean branch semantics は変更しない。
+### 4.4 実装レビューで見つかった問題
+
+- 初版 utility の文字列エスケープに誤りがあり、改行分割・token 分割・JSON 出力末尾の改行が意図どおりでなかった。実行前のソースレビューで検出し、commit `4ed651004dbb0d6c8664f972724e3179154d0b30` で修正した。
+- 修正後の utility はまだ native extension を使った実行確認を通していない。CI run #181 は後続 push によって cancelled となり、検証結果として扱わない。
+- 利用者の OCR DB や個人データを提供する必要はない。R12 の目的は tokenizer の分割特性と score arithmetic を制御 fixture で調べることなので、公開語彙・合成語・既存テスト用語から作った候補リストで十分である。ローカル OCR corpus は候補語の現実性を高めたい場合の任意入力に限る。
+- 次の改善では、個人データに依存しない候補語リストを用意し、CI 上で discovery utility を実行して native tokenizer の実測結果を得る。候補集合で16語が見つからなければ、その事実と eligible token set を記録し、語彙集合を増やす。
