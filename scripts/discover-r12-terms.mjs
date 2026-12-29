@@ -4,20 +4,27 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 function usage() {
-  console.error("Usage: node scripts/discover-r12-terms.mjs <extension-path> <terms-file>");
-  console.error("terms-file: UTF-8, one candidate Japanese query term per line; blank lines and # comments are ignored.");
+  console.error("Usage: node scripts/discover-r12-terms.mjs <extension-path> <terms-file> [--pairs]");
+  console.error("terms-file: UTF-8, one candidate term per line; blank lines and # comments are ignored.");
+  console.error("--pairs: treat input lines as vocabulary atoms and test every concatenated pair.");
   process.exitCode = 2;
 }
 
-const [, , extensionArg, termsFile] = process.argv;
+const [, , extensionArg, termsFile, mode] = process.argv;
 if (!extensionArg || !termsFile) {
   usage();
 } else {
   const extensionPath = resolve(extensionArg);
-  const candidates = [...new Set(readFileSync(resolve(termsFile), "utf8")
+  const inputTerms = [...new Set(readFileSync(resolve(termsFile), "utf8")
     .split(/\r?\n/u)
     .map(line => line.trim())
     .filter(line => line.length > 0 && !line.startsWith("#")))];
+  if (mode !== undefined && mode !== "--pairs") {
+    throw new Error("Unknown option: " + mode);
+  }
+  const candidates = mode === "--pairs"
+    ? inputTerms.flatMap((left, i) => inputTerms.slice(i + 1).map(right => left + right))
+    : inputTerms;
 
   const db = new DatabaseSync(":memory:", { allowExtension: true });
   try {
@@ -51,6 +58,8 @@ if (!extensionArg || !termsFile) {
 
     const found = find(0, new Set());
     process.stdout.write(JSON.stringify({
+      inputTermCount: inputTerms.length,
+      generatedPairCandidates: mode === "--pairs" ? candidates.length : null,
       candidateCount: candidates.length,
       exactlyTwoUniqueTokens: eligible.length,
       found16PairwiseDisjointTerms: found,
