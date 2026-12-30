@@ -461,6 +461,68 @@ test("R11 duplicate positive terms are scored once and NOT terms remain exclusio
 });
 
 
+
+test("R12 fifteen partial terms can outrank one strong term under the current additive score", {
+  skip: !existsSync(extensionPath),
+}, async () => {
+  const vocabulary = readFileSync(resolve("test/fixtures/r12-vocabulary.txt"), "utf8")
+    .split(/\r?\n/u)
+    .map(line => line.trim())
+    .filter(line => line.length > 0 && !line.startsWith("#"));
+  const candidates = vocabulary.flatMap((left, i) =>
+    vocabulary.slice(i + 1).map(right => left + right));
+  let selectedTerms: string[] = [];
+  const fixture = createRankingEvaluationFixture({
+    extensionPath,
+    terms: candidates,
+    rows: ({ termTokens }: RankingFixtureRowsContext) => {
+      const eligible = candidates
+        .map(term => ({ term, tokens: [...new Set(termTokens.get(term)!)] }))
+        .filter(item => item.tokens.length === 2);
+      const selected: Array<{ term: string; tokens: string[] }> = [];
+      const used = new Set<string>();
+      function find(start: number): boolean {
+        if (selected.length === 16) return true;
+        for (let i = start; i < eligible.length; i++) {
+          const item = eligible[i]!;
+          if (item.tokens.some(token => used.has(token))) continue;
+          selected.push(item);
+          for (const token of item.tokens) used.add(token);
+          if (find(i + 1)) return true;
+          selected.pop();
+          for (const token of item.tokens) used.delete(token);
+        }
+        return false;
+      }
+      assert.equal(find(0), true, "R12 requires 16 pairwise-disjoint two-token terms");
+      selectedTerms = selected.map(item => item.term);
+      const strongTokens = [...new Set(termTokens.get(selectedTerms[0]!)!)];
+      const partialTokens = selected.slice(1).map(item => item.tokens[0]!);
+      return [
+        // One term earns 400 OCR + 200 phrase + 100 all-token points.
+        { id: 1, ocrText: "strong match " + selectedTerms[0], japaneseTokens: strongTokens },
+        // Each of 15 terms matches exactly one of its two unique tokens:
+        // 15 * 49.5 = 742.5, exceeding the strong row's 700.
+        { id: 2, ocrText: "partial matches only", japaneseTokens: partialTokens },
+      ];
+    },
+  });
+  const search = new OcrSearch({ database: fixture.database, japanese: {
+    indexPath: fixture.indexPath, extensionPath: fixture.extensionPath, busyTimeoutMs: 500, required: true,
+  }});
+  try {
+    await search.ready();
+    const result = await search.search({
+      query: { type: "or", nodes: selectedTerms.map(value => ({ type: "term" as const, value })) },
+      limit: 10,
+      includeTotalCount: true,
+    });
+    assert.deepEqual(result.results.map(row => row.id), [2, 1]);
+    assert.equal(result.totalCount, 2);
+    assert.equal(result.returned, 2);
+  } finally { search.close(); fixture.close(); }
+});
+
 test("Japanese index is optional and standard search remains available when it is disabled", async () => {
   const database = createStandardSearchFixture("keyset-pagination");
   const search = new OcrSearch({ database });
