@@ -849,3 +849,18 @@ production ranking は変更せず、test-only / evaluation-only の score model
 - The five new Model B comparisons failed because the evaluator passed a term node object to a helper that expected a string. The failure was a test-helper implementation defect (term.toLowerCase is not a function), not a production search regression.
 - Corrected termEvidence to accept the AST term node and read its value while retaining its match mode. No expected rankings, production code, or weights were changed.
 - Run #200 is a test failure; the corrected head needs a fresh full CI run. Do not request local npm test until both matrix jobs pass.
+
+
+### 2026-12-30 — Model A / Model B comparison harness CI passed
+
+- Corrected head SHA: f0fb3fcbd32dbb951a7fafe9d6cb7d05252eff36.
+- GitHub Actions run #202: https://github.com/studioddtonline/OCR-SEARCH/actions/runs/52772663085 — overall success on Node.js 24.x and 26.x.
+- Both matrix jobs passed native extension verification, R12 tokenizer discovery, Typecheck, all 97 tests, package build, and package smoke test. Each matrix job reported 97 passed, 0 failed, 0 skipped.
+- The new evaluator comparisons in R05, R06, R07, R08, and R12 passed on both Node.js versions. The test-only model produced the expected distinctions:
+  - R05: failed-branch A evidence no longer boosts the row; Model B puts the B-only row at the same score class.
+  - R06: AND continues to sum all required child evidence.
+  - R07: Model A order [4,1,3,2]; Model B order [1,4,2,3]; candidate set unchanged.
+  - R08: phrase candidate set and pairwise ordering preserved in this fixture.
+  - R12: Model A order [2,1]; Model B order [1,2]; candidate set unchanged.
+- The earlier failures are recorded above: missing TypeScript declaration for the evaluator, then passing a term node object to a string-based helper. Both were test harness defects and are corrected. No production source, weights, or public API were changed.
+- **Pending user-local validation:** ask the user to run npm test at exactly f0fb3fcbd32dbb951a7fafe9d6cb7d05252eff36. Do not start production ranking changes before that local result and a review of the model semantics.
