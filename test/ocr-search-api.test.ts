@@ -275,7 +275,9 @@ test("ranking evaluation exposes positive-term scoring from an unsuccessful OR b
       ] },
       { type: "term" as const, value: b },
     ] };
-    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, fixture.termTokens);
+    const modelTokens = new Map(fixture.termTokens);
+    for (const token of [a, x, b]) modelTokens.set(token, [token]);
+    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, modelTokens);
     assert.deepEqual(modelB.map(row => row.id), [1, 2, 3]);
     assert.equal(modelB[0]!.score, modelB[1]!.score,
       "A from the failed branch must not increase row 1 above the B-only row");
@@ -370,8 +372,10 @@ test("R07 nested Boolean AST preserves candidate semantics independently of flat
       ] },
       { type: "term" as const, value: c! },
     ] };
-    const modelA = rankEvaluationRows("flattened", ast, fixture.rows, fixture.termTokens);
-    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, fixture.termTokens);
+    const modelTokens = new Map(fixture.termTokens);
+    for (const token of [a!, b!, c!]) modelTokens.set(token, [token]);
+    const modelA = rankEvaluationRows("flattened", ast, fixture.rows, modelTokens);
+    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, modelTokens);
     assert.deepEqual(modelA.map(row => row.id), [4,1,3,2]);
     assert.deepEqual(modelB.map(row => row.id), [1,4,2,3]);
     assert.deepEqual(modelB.map(row => row.id).sort(), result.results.map(row => row.id).sort(),
