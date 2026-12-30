@@ -659,3 +659,14 @@ node scripts/discover-r12-terms.mjs \
 - CI workflow に native extension の検証後、上記 corpus を使って utility を実行する step を追加した。16語が見つからない場合（exit 1）は探索結果をログに残して CI を継続し、utility / extension の実行エラー（exit 2）は CI failure とする。
 - これにより、ローカル OCR DB やローカル由来の候補語ファイルを提供しなくても、CI の pinned native extension で R12 の tokenizer feasibility を測定できる。
 - 初回 CI の出力で16語が見つからない場合は、一般語彙 atom を増やす。見つかった場合は選択された term/token の組み合わせを fixture に固定せず、既存 fixture builder で native tokenizer から再取得して R12 の Worker integration test を作る。
+
+### 2026-12-30 — R12 native-tokenizer discovery succeeded; Worker integration test added
+
+- CI run #52425556419 for head `bbff98c0085c65bc476b796035ca2339073498ea` completed successfully on Node.js 24.x and 26.x. Both jobs passed the native extension verification, R12 discovery, Typecheck, regression/integration tests, package build, and package smoke test.
+- The discovery step used 74 synthetic vocabulary atoms and generated 2,701 concatenated pair candidates. The pinned native tokenizer produced 1,789 candidates with exactly two unique tokens and found 16 terms whose token sets are pairwise disjoint. This proves the R12 fixture precondition for the pinned CI tokenizer; no local OCR database or user data was needed.
+- Added an R12 integration test to `test/ocr-search-api.test.ts`. It independently discovers 16 pairwise-disjoint two-token terms through the existing fixture builder's actual native tokenizer, then creates:
+  - a strong row with one term's OCR substring, ordered adjacent Japanese tokens, and all tokens (current score class: 700);
+  - a weak row matching exactly one token from each of the other 15 terms (15 × 49.5 = 742.5).
+- The test asserts the complete candidate count and the resulting order `[2, 1]`, directly checking whether additive partial-term contributions outrank the single strong match. It does not expose internal scores through the public API and does not modify production ranking logic or weights.
+- The test addition is commit `8ade70d28bec575a4ad68c80fcc02de4724fa9dd`. Its CI run and local execution have not yet been verified at the time of this entry. Do not mark R12 complete until the new head passes both Node.js CI matrix jobs; then request the user's local `npm test` result at the exact tested SHA.
+- The successful discovery output included examples such as `猫湖` → [`猫`, `湖`] and `犬林` → [`犬`, `林`]. The test intentionally rediscovers terms rather than hard-coding the CI-selected list, so it validates the tokenizer shipped in each test environment.
