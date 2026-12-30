@@ -1,6 +1,6 @@
 import type { SearchExecutionOptions, SearchOptions, SearchRequest, SearchResult } from "../src/index.js";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
