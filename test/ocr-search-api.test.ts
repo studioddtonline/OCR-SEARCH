@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createStandardSearchFixture } from "./support/standard-search-fixture.mjs";
 import { createJapaneseSearchFixtureIndex } from "./support/japanese-search-fixture.mjs";
 import { createRankingEvaluationFixture } from "./support/ranking-evaluation-fixture.mjs";
+import { rankEvaluationRows } from "./support/ranking-model-evaluator.mjs";
 type RankingFixtureRowsContext = {
   termTokens: Map<string, string[]>;
   tokenizeTerm: (term: string) => string[];
@@ -267,6 +268,17 @@ test("ranking evaluation exposes positive-term scoring from an unsuccessful OR b
     // are both flattened into positive terms, even though A's branch fails
     // for row 1. ID is the subsequent deterministic tie-break.
     assert.deepEqual(result.results.map(row => row.id), [1, 3, 2]);
+    const ast = { type: "or" as const, nodes: [
+      { type: "and" as const, nodes: [
+        { type: "term" as const, value: a },
+        { type: "not" as const, node: { type: "term" as const, value: x } },
+      ] },
+      { type: "term" as const, value: b },
+    ] };
+    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, fixture.termTokens);
+    assert.deepEqual(modelB.map(row => row.id), [1, 2, 3]);
+    assert.equal(modelB[0]!.score, modelB[1]!.score,
+      "A from the failed branch must not increase row 1 above the B-only row");
   } finally {
     search.close();
     fixture.close();
@@ -309,6 +321,13 @@ test("R06 AND ranking sums per-term evidence while preserving the full candidate
     assert.deepEqual(result.results.map(row => row.id), [1, 3, 2]);
     assert.equal(result.results.some(row => row.id === 4), false);
     assert.equal(result.returned, 3);
+    const ast = { type: "and" as const, nodes: [
+      { type: "term" as const, value: a }, { type: "term" as const, value: b },
+    ] };
+    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, fixture.termTokens);
+    assert.deepEqual(modelB.map(row => row.id), [1, 3, 2]);
+    assert.deepEqual(modelB.map(row => row.id).sort(), result.results.map(row => row.id).sort(),
+      "AST-aware scoring must preserve the candidate set");
   } finally { search.close(); fixture.close(); }
 });
 
@@ -345,6 +364,18 @@ test("R07 nested Boolean AST preserves candidate semantics independently of flat
     ]}, limit: 10 });
     assert.deepEqual([...result.results.map(row => row.id)].sort((x,y) => x-y), [1,2,3,4]);
     assert.deepEqual(result.results.map(row => row.id), [4,1,3,2]);
+    const ast = { type: "or" as const, nodes: [
+      { type: "and" as const, nodes: [
+        { type: "term" as const, value: a! }, { type: "term" as const, value: b! },
+      ] },
+      { type: "term" as const, value: c! },
+    ] };
+    const modelA = rankEvaluationRows("flattened", ast, fixture.rows, fixture.termTokens);
+    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, fixture.termTokens);
+    assert.deepEqual(modelA.map(row => row.id), [4,1,3,2]);
+    assert.deepEqual(modelB.map(row => row.id), [1,4,2,3]);
+    assert.deepEqual(modelB.map(row => row.id).sort(), result.results.map(row => row.id).sort(),
+      "AST-aware scoring must preserve the candidate set");
   } finally { search.close(); fixture.close(); }
 });
 
@@ -372,6 +403,10 @@ test("R08 phrase AST requires adjacent ordered tokens and uses its current phras
     const result = await search.search({ query: { type: "term", value: query, match: "phrase" }, limit: 10 });
     assert.deepEqual(result.results.map(row => row.id), [2,1]);
     assert.equal(result.returned, 2);
+    const ast = { type: "term" as const, value: query, match: "phrase" as const };
+    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, fixture.termTokens);
+    assert.deepEqual(modelB.map(row => row.id), [2,1]);
+    assert.equal(modelB.length, result.returned, "phrase scoring must retain the phrase candidate set");
   } finally { search.close(); fixture.close(); }
 });
 
@@ -520,6 +555,14 @@ test("R12 fifteen partial terms can outrank one strong term under the current ad
     assert.deepEqual(result.results.map(row => row.id), [2, 1]);
     assert.equal(result.totalCount, 2);
     assert.equal(result.returned, 2);
+    const ast = { type: "or" as const, nodes: selectedTerms.map(value => ({ type: "term" as const, value })) };
+    const modelA = rankEvaluationRows("flattened", ast, fixture.rows, fixture.termTokens);
+    const modelB = rankEvaluationRows("ast-aware", ast, fixture.rows, fixture.termTokens);
+    assert.deepEqual(modelA.map(row => row.id), [2,1]);
+    assert.deepEqual(modelB.map(row => row.id), [1,2],
+      "OR max aggregation must prevent 15 partial alternatives from outranking the strong alternative");
+    assert.deepEqual(modelB.map(row => row.id).sort(), result.results.map(row => row.id).sort(),
+      "AST-aware scoring must preserve the candidate set");
   } finally { search.close(); fixture.close(); }
 });
 
