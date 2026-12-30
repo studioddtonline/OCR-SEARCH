@@ -833,3 +833,11 @@ production ranking は変更せず、test-only / evaluation-only の score model
 - Review caveat: phrase evidence currently mirrors the existing term score (OCR substring + phrase + all-token evidence) when a phrase node matches. Whether OCR substring should contribute to a phrase node remains an explicit open semantic question; the comparison does not settle it.
 - Duplicate-term scoring across nested branches is also not finalized. The first Model B evaluator does not yet claim a production-ready deduplication contract; no duplicate-term case is used to infer that decision.
 - Next: inspect CI typecheck and test logs. If the harness passes, review the model outputs and add any missing controls before considering a production implementation. Do not treat a successful test-only model as approval to change production scoring.
+
+
+### 2026-12-30 — Evaluation harness TypeScript declaration correction
+
+- Actions run #198 (52772111890) reached Typecheck on Node.js 24.x and 26.x after native extension verification and R12 discovery succeeded.
+- Typecheck failed because the new JavaScript evaluator module had no TypeScript declaration. Its return values were inferred as any, causing implicit-any errors in the new row callbacks.
+- Added test/support/ranking-model-evaluator.d.mts with explicit AST, document, result, and function types. This is a test-only typing correction; evaluator behavior and production code are unchanged.
+- Run #198 is a Typecheck failure, not a test failure. The corrected head requires a fresh full CI run; do not request local test execution until that run passes.
