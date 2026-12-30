@@ -677,3 +677,13 @@ node scripts/discover-r12-terms.mjs \
 - Typecheck failed because the new R12 test used `readFileSync` without importing it from `node:fs`. The resulting implicit-any diagnostics were downstream effects of the unresolved function name, not independent typing defects.
 - Corrected the import in commit `e55176a6f2e2a700e50196555b3edf61911f78fd`. No production code or test assertions were changed in this correction.
 - Run #190 is a failed run, not a stalled run. The next CI run must verify the corrected head; Typecheck, integration execution, package build, and package smoke test remain unverified for R12.
+
+
+### 2026-12-30 — R12 CI / user-local verification completed
+
+- Corrected PR head: `eea09df747409b2c07dc9e74cf015c8f4d27441b`.
+- GitHub Actions run #192: https://github.com/studioddtonline/OCR-SEARCH/actions/runs/52672755238 — overall success on the corrected head. Node.js 24.x and 26.x both completed the full workflow successfully, including native extension verification, R12 tokenizer discovery, Typecheck, regression/integration tests, build, and package smoke test.
+- The user pulled this exact head (`31f4cfa..eea09df`) and ran `npm test` locally. Result: 97 passed, 0 failed, 0 cancelled, 0 skipped. The new R12 Worker integration test passed in the local run.
+- R12 now has both CI and user-local test verification. The test demonstrates that, under the current additive score, 15 partial-token contributions (15 × 49.5 = 742.5) can outrank one strong 700-point match. This is a characterization of current behavior, not an endorsement of the current weights or final ranking semantics.
+- The prior run #190 Typecheck failure was limited to the missing `readFileSync` import; the correction was validated by run #192 and the user's local suite. No production ranking code or score weights were changed.
+- R01–R12 test-only characterization coverage is now verified in CI and locally. Remaining work is specification review: decide how OR-branch scoring should behave, whether additive partial evidence is desirable, and what ranking policy should replace or retain the current behavior. Do not change production ranking logic or weights until those semantics are explicitly decided.
