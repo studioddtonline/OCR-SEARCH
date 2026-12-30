@@ -816,3 +816,20 @@ production ranking は変更せず、test-only / evaluation-only の score model
 - [ ] R06 / R08 control cases で AND / phrase semantics を検証する。
 - [ ] phrase scoring と duplicate-term identity の仕様を確定する。
 - [ ] 比較結果を記録し、Model B 採用可否を判断する。
+
+
+### 2026-12-30 — Evaluation-only Model A / Model B comparison harness added (CI pending)
+
+- Added test support module test/support/ranking-model-evaluator.mjs. It is independent of production ranking code and evaluates the fixture's controlled OCR text and Japanese token sequences.
+- Model A mirrors the current flattened positive-term sum. Model B recursively applies AST semantics: AND sums scores only when all children match; OR takes the maximum score among satisfied children; NOT gates matching and contributes zero.
+- Extended the existing R05, R06, R07, R08, and R12 Worker integration tests to compare Model A / Model B against the actual production candidate set and current result order.
+- Intended characterization:
+  - R05: row 1's A evidence from the failed left branch must not lift it above the B-only row under Model B.
+  - R06: AND continues to sum evidence from all required children.
+  - R07: Model A retains [4,1,3,2], while Model B is expected to produce [1,4,2,3] with the same four candidates.
+  - R08: phrase candidate membership remains unchanged; Model B is expected to preserve the current pairwise phrase ordering.
+  - R12: Model A retains [2,1], while Model B is expected to produce [1,2] with the same two candidates.
+- These are expected outcomes from the evaluation helper, not verified CI results yet. The helper is deliberately test-only; production ranking code, weights, and API behavior remain unchanged.
+- Review caveat: phrase evidence currently mirrors the existing term score (OCR substring + phrase + all-token evidence) when a phrase node matches. Whether OCR substring should contribute to a phrase node remains an explicit open semantic question; the comparison does not settle it.
+- Duplicate-term scoring across nested branches is also not finalized. The first Model B evaluator does not yet claim a production-ready deduplication contract; no duplicate-term case is used to infer that decision.
+- Next: inspect CI typecheck and test logs. If the harness passes, review the model outputs and add any missing controls before considering a production implementation. Do not treat a successful test-only model as approval to change production scoring.
