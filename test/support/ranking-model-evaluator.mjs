@@ -8,7 +8,8 @@
  * satisfied children; NOT gates eligibility and contributes no score.
  */
 
-function termEvidence(term, row, termTokens) {
+function termEvidence(termNode, row, termTokens) {
+  const term = termNode.value;
   const tokens = termTokens.get(term) ?? [];
   const uniqueTokens = [...new Set(tokens)];
   const rowTokens = new Set(row.japaneseTokens);
@@ -32,7 +33,7 @@ function termEvidence(term, row, termTokens) {
     (phraseMatch ? 200 : 0) +
     (allTokensMatch ? 100 : partialScore);
   return {
-    matched: termMatch(term, row, { ocrMatch, matchedTokenCount, phraseMatch }),
+    matched: termMatch(termNode, row, { ocrMatch, matchedTokenCount, phraseMatch }),
     score,
     evidence: { ocrMatch, phraseMatch, allTokensMatch, matchedTokenCount, uniqueTokenCount: uniqueTokens.length },
   };
