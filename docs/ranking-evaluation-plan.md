@@ -3,7 +3,7 @@
 - 文書種別: 継続中の設計検討・評価計画
 - 状態: 評価設計中。ランキング仕様の変更は未決定
 - 対象: OCR-SEARCH の標準検索 + 必須日本語検索を組み合わせた relevance ranking
-- 最終更新: 2026-12-28
+- 最終更新: 2026-12-30
 - 関連実装: `src/standard-search.ts`、`src/query-compiler.ts`、`src/query.ts`
 - 関連テスト: `test/standard-search.test.ts`、`test/ocr-search-api.test.ts`
 - 既存回帰基準: [regression-baseline.md](./regression-baseline.md)
@@ -687,3 +687,132 @@ node scripts/discover-r12-terms.mjs \
 - R12 now has both CI and user-local test verification. The test demonstrates that, under the current additive score, 15 partial-token contributions (15 × 49.5 = 742.5) can outrank one strong 700-point match. This is a characterization of current behavior, not an endorsement of the current weights or final ranking semantics.
 - The prior run #190 Typecheck failure was limited to the missing `readFileSync` import; the correction was validated by run #192 and the user's local suite. No production ranking code or score weights were changed.
 - R01–R12 test-only characterization coverage is now verified in CI and locally. Remaining work is specification review: decide how OR-branch scoring should behave, whether additive partial evidence is desirable, and what ranking policy should replace or retain the current behavior. Do not change production ranking logic or weights until those semantics are explicitly decided.
+
+
+## 5. ランキング意味論の代替案比較（2026-12-30）
+
+R01–R12 の characterization test が CI と利用者ローカルで通過したため、次は production score の重み調整ではなく、Boolean AST と ranking の意味論を先に決める。現行実装の問題は独立した二つの軸に分ける。
+
+- **branch attribution:** 候補を成立させた Boolean branch と、加点された term が一致しているか。
+- **evidence aggregation:** 同じ候補成立範囲内で、複数 term / token の証拠をどのように合成するか。
+
+この二つを同時に変更すると、順位差の原因を特定できない。比較ではまず branch attribution を直し、その後に AND / OR の集約関数と各 evidence weight を評価する。
+
+### 5.1 現行方式の問題を分離した例
+
+#### OR の不成立 branch 由来の加点
+
+AST:
+
+    (A AND NOT X) OR B
+
+| row | A | X | B | 候補成立 | 現行の加点対象 |
+|---|---:|---:|---:|---|---|
+| 1 | yes | yes | yes | B branch | A + B |
+| 2 | no | no | yes | B branch | B |
+| 3 | yes | no | yes | 両 branch | A + B |
+
+row 1 と row 2 は同じ B branch だけで候補成立している。row 1 の A は X によって失敗した branch に属するため、その A の relevance evidence を加算する根拠はない。現行方式は AST を平坦化するため、この区別を失う。
+
+#### OR の多数部分一致による順位逆転
+
+R12 では、同一 OR query において strong row の一つの term が 700 点、weak row の15 term が各49.5点となり、weak row が742.5点で上回る。これは branch attribution とは別の aggregation 問題である。各 partial match がそれぞれ別の OR alternative に属するなら、単純合計が検索語数に応じて増えることを正当化できるかを決める必要がある。
+
+### 5.2 比較する scoring model
+
+#### Model A — 現行の平坦化合計（baseline）
+
+- extractPositiveTerms(ast) で positive term を平坦化・重複除去する。
+- 候補になった全 row に対し、各 positive term の score を加算する。
+- 実装が単純で、複数 term の証拠を合計できる。
+- ただし OR の不成立 branch 由来の加点を除外できず、OR child 数に比例した score inflation が起こり得る。
+- R05 / R07 / R12 がこの方式の弱点を characterization する。
+
+#### Model B — AST-aware branch scoring（第一比較候補）
+
+score を AST の再帰評価として定義する。各 node は候補 predicate と score expression の両方を持ち、score はその node が成立したときだけ寄与する。
+
+- **term:** その term の evidence score。
+- **NOT:** 子 node の真偽だけを反転し、score は常に 0。NOT 配下の positive-looking term も加点しない。
+- **AND:** 全 child が成立した場合に限り、成立した全 child score を合計する。
+- **OR:** 成立した child の score の最大値を採用する。成立 child がなければ候補外。
+- **duplicate term:** AST 上の重複 child は Boolean 条件として評価するが、同じ branch 内の同一 term evidence を二重加点しない。正規化範囲と identity key は別途固定する。
+
+例:
+
+    (A AND NOT X) OR B
+
+- row 1 は左 branch が不成立、右 branch B が成立するため score は B のみ。
+- row 2 も B のみで score は同じ。完全同点なら reviewed / ID tie-break に進む。
+- row 3 は左 branchと右 branchの両方が成立する。OR は max を採るため、A と B を無条件に合算せず、強い成立 branch の score を採る。
+
+例:
+
+    A AND (B OR C)
+
+- A は必須なので A の score は加算される。
+- B / C のうち成立した child の最大 score を加算する。
+- したがって式は score(A) + max(score(B), score(C))（ただし各 predicate が成立している場合）となる。
+
+利点:
+- 候補成立の根拠と score attribution が一致する。
+- R12 の OR では最大の一つの成立 alternative が支配し、OR child 数だけ partial evidence が積み上がる問題を抑制する。
+- AND は全条件が必須なので、各必須条件の evidence を合算するという意味を維持できる。
+- AST の括弧構造が ranking に反映される。
+
+注意点:
+- OR の max は「最も強い成立 alternative を代表スコアとする」という仕様判断であり、唯一の正解ではない。
+- 複数の OR alternative が独立した有用情報を持つ場合、max はその追加情報を評価しない。
+- 同一 row が複数 branch を満たすとき、max だけでは branch 数や網羅性を評価しない。これを加点するなら、上限付き bonus など別の仕様として検証する。
+- SQL expression が AST 構造に比例して大きくなる。現在の MAX_QUERY_NODES=32 / MAX_QUERY_CHILDREN=16 の範囲で、bind parameter 数・SQL 長・prepared statement cache を評価する必要がある。
+
+#### Model C — AST-aware capped sum（比較用）
+
+Model B と同じ branch gating を行うが、OR は成立 child score の合計を一定上限で cap する。
+
+- OR の複数成立 branch による追加 evidence をある程度認める。
+- cap の値・単位・term 数依存性を新たに決める必要があり、現時点で自然な上限値は確認できていない。
+- cap を導入すると新たな tuning parameter が増えるため、Model B より先に採用する理由はまだない。
+
+このモデルは、Model B の max が実データで再現率や順位品質を損なう場合に比較する。現時点では実装候補の優先順位を Model B より上げない。
+
+### 5.3 暫定推奨と未確定事項
+
+**次に実装・比較する基準候補は Model B（AST-aware branch scoring）とする。** これは最終仕様の確定ではない。まず R05 / R07 / R12 の同一 fixture で Model A と Model B の順位差を測定し、候補集合が完全一致することを必須 assertion とする。
+
+ただし Model B を実装する前に、次の意味論を別々に決める必要がある。
+
+1. **OR aggregation:** max を採るか、cap 付き sum を採るか。第一比較は max。
+2. **AND aggregation:** 全必須 child の score sum を基準とする。最弱 child（min）や幾何平均は、AND 条件の弱い項目を十分に評価できない可能性があるため、比較対象にする場合も根拠を要する。
+3. **phrase term score:** phrase node は候補成立時に phrase evidence を持つ。OCR substring の一致を追加 evidence として加算するかは別問題であり、phrase AST が OCR score を受け取る現行挙動を無条件に踏襲しない。phrase の意味は「順序・隣接 token が必須」であり、OCR substring はその成立条件ではない。
+4. **term identity / deduplication:** 同じ value が異なる branch に現れる場合、branch ごとに score を評価するか、query 全体で deduplicate するか。AND / OR の構造を保ったまま重複をどう扱うかを明文化する。
+5. **reviewed tie-break:** 現行の reviewed IS NOT 0 DESC, id ASC を維持するか。現時点では relevance score の後段 tie-break として維持する baseline とする。
+
+### 5.4 比較実験の順序
+
+production ranking は変更せず、test-only / evaluation-only の score model を使う。
+
+1. **R05:** 失敗 branch の A が score に混入しないことを確認。Model B では row 1 と row 2 が同じ B score になる。
+2. **R07:** (A AND B) OR C の候補集合は従来どおり維持し、score は成立した branch score の max とする。現行順位 [4,1,3,2] との違いを記録する。
+3. **R12:** OR の15 partial terms と1 strong term の比較で、Model B が最強の成立 alternative を採ることを確認する。期待される方向は strong row が上位となるが、これは「OR alternative は独立加算しない」という Model B の定義から導かれる。
+4. **AND control:** R06 で全 child score の合計が維持されることを確認し、OR の max が AND に誤適用されないことを確認する。
+5. **phrase control:** R08 において phrase match の候補条件と score evidence を独立して検証する。
+6. **candidate-set invariance:** 全モデルで同じ AST / filters に対する候補集合が同一であることを確認する。score model が候補抽出 SQL を変えてはならない。
+7. **determinism:** 同じ score / reviewed class では ID 昇順と pagination の安定性を維持する。
+
+### 5.5 実装・評価時の制約
+
+- 既存の R01–R12 は現行実装の characterization として保持する。新しい期待値で上書きしない。
+- Model B の比較は別の evaluation-only helper / SQL expression として追加し、現行 production score と同じ query に対して並行計測できるようにする。
+- 新モデルの candidate set が baseline と異なる場合は scoring comparison を中止し、AST predicate の変更として原因を調べる。
+- 既存の公開 API は relevance score を返さないため、score の数値を public result contract に追加しない。テスト用の internal helper でのみ score components を観測する。
+- まず synthetic fixtures で差を確認し、その後に利用者が管理するローカル OCR DB の anonymized aggregate evaluation を行う。実 OCR text や個人データは GitHub に保存しない。
+- Model B の結果が妥当と判断されるまで production ranking、weights、API behavior は変更しない。
+
+### 5.6 次の作業項目
+
+- [ ] Model B の AST-aware score evaluator を production code から独立した test support として設計する。
+- [ ] R05 / R07 / R12 fixture に対し Model A / Model B の score components と順位を比較する。
+- [ ] R06 / R08 control cases で AND / phrase semantics を検証する。
+- [ ] phrase scoring と duplicate-term identity の仕様を確定する。
+- [ ] 比較結果を記録し、Model B 採用可否を判断する。
