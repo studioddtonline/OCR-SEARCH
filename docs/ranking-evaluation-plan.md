@@ -670,3 +670,10 @@ node scripts/discover-r12-terms.mjs \
 - The test asserts the complete candidate count and the resulting order `[2, 1]`, directly checking whether additive partial-term contributions outrank the single strong match. It does not expose internal scores through the public API and does not modify production ranking logic or weights.
 - The test addition is commit `8ade70d28bec575a4ad68c80fcc02de4724fa9dd`. Its CI run and local execution have not yet been verified at the time of this entry. Do not mark R12 complete until the new head passes both Node.js CI matrix jobs; then request the user's local `npm test` result at the exact tested SHA.
 - The successful discovery output included examples such as `猫湖` → [`猫`, `湖`] and `犬林` → [`犬`, `林`]. The test intentionally rediscovers terms rather than hard-coding the CI-selected list, so it validates the tokenizer shipped in each test environment.
+
+### 2026-12-30 — R12 first integration-test CI failure and correction
+
+- CI run #190 (`52669265548`) reached the Typecheck step on both Node.js 24.x and 26.x, after the native extension verification and R12 tokenizer discovery had succeeded.
+- Typecheck failed because the new R12 test used `readFileSync` without importing it from `node:fs`. The resulting implicit-any diagnostics were downstream effects of the unresolved function name, not independent typing defects.
+- Corrected the import in commit `e55176a6f2e2a700e50196555b3edf61911f78fd`. No production code or test assertions were changed in this correction.
+- Run #190 is a failed run, not a stalled run. The next CI run must verify the corrected head; Typecheck, integration execution, package build, and package smoke test remain unverified for R12.
