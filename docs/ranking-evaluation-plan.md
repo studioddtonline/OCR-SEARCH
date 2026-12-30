@@ -841,3 +841,11 @@ production ranking は変更せず、test-only / evaluation-only の score model
 - Typecheck failed because the new JavaScript evaluator module had no TypeScript declaration. Its return values were inferred as any, causing implicit-any errors in the new row callbacks.
 - Added test/support/ranking-model-evaluator.d.mts with explicit AST, document, result, and function types. This is a test-only typing correction; evaluator behavior and production code are unchanged.
 - Run #198 is a Typecheck failure, not a test failure. The corrected head requires a fresh full CI run; do not request local test execution until that run passes.
+
+
+### 2026-12-30 — Evaluation harness runtime failure and correction
+
+- Actions run #200 (52772319541) passed native extension verification, R12 discovery, and Typecheck on both Node.js 24.x and 26.x, then failed in the integration-test step.
+- The five new Model B comparisons failed because the evaluator passed a term node object to a helper that expected a string. The failure was a test-helper implementation defect (term.toLowerCase is not a function), not a production search regression.
+- Corrected termEvidence to accept the AST term node and read its value while retaining its match mode. No expected rankings, production code, or weights were changed.
+- Run #200 is a test failure; the corrected head needs a fresh full CI run. Do not request local npm test until both matrix jobs pass.
