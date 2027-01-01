@@ -20,7 +20,7 @@ export interface RankingEvaluationResult {
 }
 
 export function evaluateRankingModel(
-  model: "flattened" | "ast-aware",
+  model: "flattened" | "ast-aware" | "ast-aware-phrase-only",
   ast: RankingEvaluationNode,
   row: RankingEvaluationDocument,
   termTokens: ReadonlyMap<string, readonly string[]>,
