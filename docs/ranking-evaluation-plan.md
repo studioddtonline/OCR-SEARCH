@@ -912,4 +912,11 @@ Added `test/ranking-model-evaluator.test.ts` with four unit tests:
 3. Phrase-only scoring removes OCR/all-token bonuses, changes the controlled ranking as expected, and preserves the candidate set.
 4. Phrase-only model selection does not change ordinary-term evidence.
 
-The tests exercise only evaluation helpers. Production source, ranking weights, candidate SQL, and public API remain unchanged. CI and user-local execution are pending for this new test head.
+The tests exercise only evaluation helpers. Production source, ranking weights, candidate SQL, and public API remain unchanged.
+
+#### Validation completed for this comparison
+
+- **GitHub Actions run #211** at `f14920adc395cb596c4fdc4c6926a9bcf754a881`: success on Node.js 24.x and 26.x. Both jobs passed native extension verification, R12 tokenizer discovery, Typecheck, regression/integration tests, package build, and package install/smoke test.
+- **User-local validation** at the same head: `npm test` completed with 101 passed, 0 failed, 0 cancelled, 0 skipped. This includes the four new duplicate-evidence and phrase-only tests.
+- Run #210 failed Typecheck on both Node.js versions because the declaration for `rankEvaluationRows` omitted `ast-aware-phrase-only`. The declaration union was corrected for both exported evaluator functions; run #211 then passed. This was a test-helper type declaration defect, not a production issue.
+- The comparison harness is now validated in CI and locally. The semantic choices remain provisional: duplicate identity is exact `(match mode, term value)`, and phrase-only scoring remains an alternative model rather than an approved production policy.
