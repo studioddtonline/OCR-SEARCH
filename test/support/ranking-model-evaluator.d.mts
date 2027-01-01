@@ -16,7 +16,7 @@ export interface RankingEvaluationResult {
   id: number;
   matched: boolean;
   score: number;
-  evidence: unknown;
+  evidence: unknown[];
 }
 
 export function evaluateRankingModel(
