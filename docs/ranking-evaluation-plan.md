@@ -3,7 +3,7 @@
 - 文書種別: 継続中の設計検討・評価計画
 - 状態: 評価設計中。ランキング仕様の変更は未決定
 - 対象: OCR-SEARCH の標準検索 + 必須日本語検索を組み合わせた relevance ranking
-- 最終更新: 2026-12-30
+- 最終更新: 2027-01-01
 - 関連実装: `src/standard-search.ts`、`src/query-compiler.ts`、`src/query.ts`
 - 関連テスト: `test/standard-search.test.ts`、`test/ocr-search-api.test.ts`
 - 既存回帰基準: [regression-baseline.md](./regression-baseline.md)
@@ -873,7 +873,7 @@ production ranking は変更せず、test-only / evaluation-only の score model
 - No production source, weights, or public API were changed. The next work is to define and test duplicate-term identity/deduplication and phrase evidence independently, then revisit whether Model B remains the preferred specification.
 
 
-### 5.7 Duplicate-term and phrase-score comparison (test-only; CI pending)
+### 5.7 Duplicate-term and phrase-score comparison (test-only; CI and local validation passed)
 
 #### Duplicate evidence identity
 
@@ -920,3 +920,68 @@ The tests exercise only evaluation helpers. Production source, ranking weights, 
 - **User-local validation** at the same head: `npm test` completed with 101 passed, 0 failed, 0 cancelled, 0 skipped. This includes the four new duplicate-evidence and phrase-only tests.
 - Run #210 failed Typecheck on both Node.js versions because the declaration for `rankEvaluationRows` omitted `ast-aware-phrase-only`. The declaration union was corrected for both exported evaluator functions; run #211 then passed. This was a test-helper type declaration defect, not a production issue.
 - The comparison harness is now validated in CI and locally. The semantic choices remain provisional: duplicate identity is exact `(match mode, term value)`, and phrase-only scoring remains an alternative model rather than an approved production policy.
+
+### 5.8 ローカル実データ評価プロトコル（設計案）
+
+#### 目的と評価単位
+
+synthetic fixture は AST の意味論・候補集合不変性・スコア計算の正しさを検証する。一方、実データでは「上位に出る文書が検索意図に合うか」を確認する必要がある。両者を混同しない。
+
+実データ評価の単位は **query case** とする。各 case はローカル専用の検索 AST、適用 filter、評価対象の候補集合、利用者による relevance judgment を持つ。query text と文書識別子はローカルに留め、GitHub には保存しない。
+
+最初の実験はランキングモデルの比較に限定する。candidate extraction、検索 AST、filter、対象 DB snapshot は全モデルで同一とし、候補集合が一致しない場合はその case の順位比較を無効にする。
+
+#### ローカル専用入力
+
+評価用入力はリポジトリ外のローカルファイルとして管理する。リポジトリ内に置く場合でも .gitignore 対象の専用ディレクトリを使い、誤 commit を防ぐ。入力形式は実装前に次の論理フィールドを満たすものとする。
+
+- caseId: Q01 などの匿名識別子。検索語やファイル名を含めない。
+- query: OCR-SEARCH が受け付ける文字列または structured AST。
+- filters: label / reviewed 等、検索に実際に適用する filter。未指定と明示的 false を区別する。
+- judgments: 利用者が実際に確認した文書に対する relevance grade。初期案は 0（非関連）/ 1（部分的に関連）/ 2（明確に関連）の3段階。
+- judgmentScope: どの候補を確認したかを明示する。未確認候補を grade 0 と扱ってはならない。
+
+検索語の選定は、単語数・phrase 使用・AND/OR/NOT の構成・部分一致が発生する可能性などの query class を偏りなく含める。検索語の内容自体は公開記録に残さず、公開時は query class と件数だけを示す。最初から検索履歴全体を自動収集せず、少数の代表 query を利用者が選び、意図を説明できるものに限定する。
+
+#### Judgment 手順
+
+1. 利用者が query case を選び、現在の production ranking の上位候補を通常の検索 UI で確認する。
+2. 結果を見てから順位モデルを比較するのではなく、各文書の内容を確認し、query に対する relevance grade を付ける。順位による先入観を減らすため、可能なら ID / file name ではなくランダム化した一時的なローカル表示番号で判断する。
+3. judgment は一度に全候補を確認できない場合がある。確認範囲と未確認範囲を区別し、未確認を非関連と見なさない。
+4. judgment を確定した後に Model A / Model B / phrase-only の順位を比較する。判断を後から変えた場合は理由を記録する。
+
+#### 比較指標
+
+候補集合が一致した case について、以下を分けて算出する。
+
+- Candidate count: 共通候補数。モデル間で異なれば順位指標を算出しない。
+- Top-K overlap: 各モデルの上位 K 件の集合一致率。順位品質そのものではなく、モデル変更の影響範囲を示す。
+- Pairwise inversions / Kendall tau-b: 共通候補内の順位変動を測る。完全同点・tie-break を考慮し、同順位を単純な誤りとして扱わない。
+- Precision@K: judgment 済み候補のうち grade 1 以上の割合。ただし top K 全件が judgment 済みの場合のみ確定値として扱う。
+- nDCG@K: grade 0/1/2 の段階評価を使う。top K と比較対象範囲が judgment 済みの場合に限り算出し、未確認候補を grade 0 に置換しない。
+- Reviewed / ID tie-break: relevance score が同じ候補の最終順序を別途検査する。reviewed の値を relevance judgment に混ぜない。
+
+初期評価では全 query をまとめた単一平均だけで判断しない。query class ごとの結果、case ごとの順位差、上位に新規浮上・下降した judgment 済み文書を確認する。少数 query の平均値は統計的な一般化を保証しない。
+
+#### 実装時のデータ境界・安全要件
+
+ローカル評価 runner を実装する場合、以下を必須要件とする。
+
+- source DB と Japanese index は read-only で開き、既存ファイルを書き換えない。
+- index metadata の schema version、source record count、source max ID を検査し、source DB と index の不整合を検出する。検査不能または不一致なら実行を中止する。
+- OCR 本文、file path、file name、検索語、文書 ID、snippet、token sequence、judgment ごとの識別情報を stdout / stderr / report に出さない。
+- 通常出力は case 数、候補数、集計指標、実行環境・index metadata の非識別情報に限定する。エラー時も SQL bind 値や OCR 内容を出力しない。
+- 生の順位表・qrels・case 入力はローカルにのみ保存する。共有する report は case ID をさらに一般化した aggregate とし、少数グループから個別文書が推測されないよう件数を確認する。
+- 外部送信・自動アップロード・telemetry は実装しない。
+- baseline と candidate の比較は同一 DB snapshot / index snapshot / query AST / filter / candidate set で行う。異なる snapshot の数値を直接比較しない。
+- production search の候補 predicate と各 model の ranking implementation を分離する。ranking model の違いが candidate extraction に混入した場合は実験を無効とする。
+
+#### 実装前に確定すべきこと
+
+1. 最初に評価する query case 数と query class の構成。
+2. relevance grade 0/1/2 の運用定義。特に grade 1 と grade 2 の境界。
+3. judgment 対象を top 20 / top 50 / 全候補のどこまでにするか。全候補が大きい場合は top-K の完全 judgment と、残りの未確認を分離する。
+4. phrase-only を適用する対象を phrase AST のみとする現行比較定義でよいか。
+5. 実データの token sequence を再生成する方式とコスト。Japanese index の japanese_documents.ocr_text と source DB の snapshot 整合性を確認したうえで、pinned native extension による再 tokenization または既存 index の token 列取得方式を決める。contentless FTS5 の row content が通常の SELECT で復元できるとは仮定しない。
+
+このプロトコルは評価手順の設計案であり、ランキング仕様・重み・production implementation の変更を承認するものではない。
