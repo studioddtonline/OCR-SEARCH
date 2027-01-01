@@ -998,3 +998,30 @@ synthetic fixture は AST の意味論・候補集合不変性・スコア計算
 - The runner's safety boundary is explicit: read-only DB/index access; snapshot consistency checks; no OCR text, paths, filenames, query strings, IDs, snippets, token sequences, or per-document judgments in logs/reports; no telemetry or automatic upload.
 - No runner or production code was added in this step. The index uses a contentless FTS5 table, so its token sequence cannot be assumed to be recoverable by ordinary content reads. The implementation must choose and validate a local tokenization strategy before real-corpus scoring.
 - Next implementation work is to finalize the local input format and design a read-only evaluation runner, first validated against synthetic fixtures. No production ranking change is authorized by this protocol.
+#### Evaluation runner の実装境界（具体化）
+
+実装時は query predicate を evaluator 内で再実装せず、production と同じ query parser / compiler を利用する。
+
+1. source DB を read-only で開き、pinned sqlite-vaporetto extension を connection にロードする。Japanese index も read-only URI で attach する。
+2. japanese_search_meta の schema version / record count / max ID を確認する。さらに source_images と japanese_documents を source_id で照合し、行の欠落・余剰、および file_path / file_name / reviewed / ocr_text の不一致を検出する。metadata が一致するだけで snapshot 一致と見なさない。
+3. parseSearchQuery で AST を検証し、全 unique term value を vaporetto_split で token 化する。空 token の phrase term は production と同じく candidate predicate が false になることを確認する。
+4. compileQuery(ast, japaneseMatches) の SQL を使って candidate IDs を一度だけ確定する。label / reviewed filter と production と同じ NULL OCR exclusion を適用する。全 model はこの candidate ID 集合を共有する。
+5. AST 内の各 unique term identity（ordinary / phrase と exact value）について、compileQuery(termNode, japaneseMatches) を使って row ID membership を取得する。evaluator の Boolean truth はこの membership を使い、OCR substring や token overlap から candidate predicate を推測しない。これにより trigram / short-term / phrase の SQL semantics と evaluator の branch gating を一致させる。
+6. 候補 row の OCR text をローカルメモリ上だけで読み、pinned extension で vaporetto_split して row token sequence を再構成する。index build script と同じ searchable-token filter を使う。source/index の完全照合を先に済ませるため、古い index の OCR text を誤って使わない。
+7. 同一 candidate rows / AST / term membership / row tokens に対し flattened / ast-aware / ast-aware-phrase-only の score を計算する。Model A の正の term value deduplication は production の extractPositiveTerms と同じ exact value semantics とする。
+8. 順位は score DESC、reviewed IS NOT 0 DESC、id ASC とする。reviewed を score に加算しない。各 model の candidate IDs は同一であることを必ず assertion する。
+
+この方式は FTS5 contentless table から row token sequence を読み戻すことに依存しない。row token sequence は一致確認済み source OCR text からローカルで再生成する。query term membership は production compiler の SQL predicate を使うため、evaluator 内で trigram matching の近似を実装しない。
+
+#### Runner のテスト要件
+
+- temp source DB / Japanese index を使い、既存 ranking fixture と real Vaporetto extension で end-to-end に実行する。
+- ordinary short term、ordinary long term、phrase、NOT、nested AND/OR、NULL OCR、reviewed NULL/0/nonzero を含める。
+- production search の candidate IDs と runner の candidate IDs が完全一致することを検証する。
+- Model A の score / order が production search の order と一致することを検証する。reviewed tie-break を含める。
+- Model B / phrase-only は同じ candidate set を維持し、スコア・順位だけを変えることを検証する。
+- index mismatch、missing index、wrong schema version、extension load failure は fail-closed とし、標準検索だけで続行しない。
+- stdout / stderr の capture test で query、OCR、path、filename、ID、snippet、token が漏れないことを検証する。
+- report serializer の unit test で per-document field が出力されないことを検証する。
+
+これらの要件を満たすまで、実データ評価を開始しない。
