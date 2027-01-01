@@ -4,11 +4,15 @@
  *
  * Model A mirrors the current flattened positive-term sum.
  * Model B evaluates score attribution recursively through the Boolean AST:
- * AND sums all satisfied required children; OR takes the maximum score among
- * satisfied children; NOT gates eligibility and contributes no score.
+ * AND merges evidence from all satisfied children; OR selects the satisfied
+ * child with the highest deduplicated evidence score; NOT gates matching.
+ *
+ * Model B's evidence identity is (match mode, exact term value). Repeated
+ * occurrences of that identity contribute once when AND branches are merged.
+ * Ordinary and phrase terms with the same value remain distinct evidence.
  */
 
-function termEvidence(termNode, row, termTokens) {
+function termEvidence(termNode, row, termTokens, phraseOnly = false) {
   const term = termNode.value;
   const tokens = termTokens.get(term) ?? [];
   const uniqueTokens = [...new Set(tokens)];
@@ -29,17 +33,19 @@ function termEvidence(termNode, row, termTokens) {
   const partialScore = uniqueTokens.length > 0 && !allTokensMatch
     ? (99 / uniqueTokens.length) * matchedTokenCount
     : 0;
-  const score = (ocrMatch ? 400 : 0) +
-    (phraseMatch ? 200 : 0) +
-    (allTokensMatch ? 100 : partialScore);
+  const score = termNode.match === "phrase" && phraseOnly
+    ? (phraseMatch ? 200 : 0)
+    : (ocrMatch ? 400 : 0) +
+      (phraseMatch ? 200 : 0) +
+      (allTokensMatch ? 100 : partialScore);
   return {
-    matched: termMatch(termNode, row, { ocrMatch, matchedTokenCount, phraseMatch }),
+    matched: termMatch(termNode, { ocrMatch, matchedTokenCount, phraseMatch }),
     score,
     evidence: { ocrMatch, phraseMatch, allTokensMatch, matchedTokenCount, uniqueTokenCount: uniqueTokens.length },
   };
 }
 
-function termMatch(term, row, evidence) {
+function termMatch(term, evidence) {
   if (term.match === "phrase") return evidence.phraseMatch;
   return evidence.ocrMatch || evidence.matchedTokenCount > 0;
 }
@@ -60,39 +66,67 @@ function extractPositiveTerms(node, negated = false, output = []) {
   return output;
 }
 
-function evaluateAst(node, row, termTokens) {
+function evidenceIdentity(node) {
+  return JSON.stringify([node.match === "phrase" ? "phrase" : "term", node.value]);
+}
+
+function scoreEvidenceMap(evidenceMap) {
+  let score = 0;
+  for (const item of evidenceMap.values()) score += item.score;
+  return score;
+}
+
+function evaluateAst(node, row, termTokens, phraseOnly = false) {
   switch (node.type) {
-    case "term":
-      return termEvidence(node, row, termTokens);
+    case "term": {
+      const result = termEvidence(node, row, termTokens, phraseOnly);
+      const evidenceMap = new Map();
+      if (result.matched) evidenceMap.set(evidenceIdentity(node), { term: node.value, match: node.match ?? "term", ...result });
+      return { matched: result.matched, evidenceMap };
+    }
     case "not": {
-      const child = evaluateAst(node.node, row, termTokens);
-      return { matched: !child.matched, score: 0, evidence: { not: child } };
+      const child = evaluateAst(node.node, row, termTokens, phraseOnly);
+      return { matched: !child.matched, evidenceMap: new Map() };
     }
     case "and": {
-      const children = node.nodes.map(child => evaluateAst(child, row, termTokens));
+      const children = node.nodes.map(child => evaluateAst(child, row, termTokens, phraseOnly));
       const matched = children.every(child => child.matched);
-      return {
-        matched,
-        score: matched ? children.reduce((sum, child) => sum + child.score, 0) : 0,
-        evidence: { children },
-      };
+      const evidenceMap = new Map();
+      if (matched) {
+        for (const child of children) {
+          for (const [identity, evidence] of child.evidenceMap) {
+            if (!evidenceMap.has(identity)) evidenceMap.set(identity, evidence);
+          }
+        }
+      }
+      return { matched, evidenceMap };
     }
     case "or": {
-      const children = node.nodes.map(child => evaluateAst(child, row, termTokens));
-      const satisfied = children.filter(child => child.matched);
-      return {
-        matched: satisfied.length > 0,
-        score: satisfied.length ? Math.max(...satisfied.map(child => child.score)) : 0,
-        evidence: { children },
-      };
+      const satisfied = node.nodes
+        .map(child => evaluateAst(child, row, termTokens, phraseOnly))
+        .filter(child => child.matched);
+      if (!satisfied.length) return { matched: false, evidenceMap: new Map() };
+      let best = satisfied[0]!;
+      for (const candidate of satisfied.slice(1)) {
+        if (scoreEvidenceMap(candidate.evidenceMap) > scoreEvidenceMap(best.evidenceMap)) best = candidate;
+      }
+      return { matched: true, evidenceMap: new Map(best.evidenceMap) };
     }
   }
 }
 
 export function evaluateRankingModel(model, ast, row, termTokens) {
-  const candidate = evaluateAst(ast, row, termTokens);
-  if (model === "ast-aware") return candidate;
+  if (model === "ast-aware" || model === "ast-aware-phrase-only") {
+    const result = evaluateAst(ast, row, termTokens, model === "ast-aware-phrase-only");
+    const evidence = [...result.evidenceMap.values()];
+    return {
+      matched: result.matched,
+      score: scoreEvidenceMap(result.evidenceMap),
+      evidence,
+    };
+  }
   if (model !== "flattened") throw new TypeError("Unknown ranking evaluation model: " + model);
+  const candidate = evaluateAst(ast, row, termTokens);
   const terms = [...new Set(extractPositiveTerms(ast))];
   const evidence = terms.map(term => ({ term, ...termEvidence({ type: "term", value: term }, row, termTokens) }));
   return {
