@@ -736,7 +736,7 @@ score を AST の再帰評価として定義する。各 node は候補 predicat
 - **NOT:** 子 node の真偽だけを反転し、score は常に 0。NOT 配下の positive-looking term も加点しない。
 - **AND:** 全 child が成立した場合に限り、成立した全 child score を合計する。
 - **OR:** 成立した child の score の最大値を採用する。成立 child がなければ候補外。
-- **duplicate term:** AST 上の重複 child は Boolean 条件として評価するが、同じ branch 内の同一 term evidence を二重加点しない。正規化範囲と identity key は別途固定する。
+- **duplicate term:** AST 上の重複 child は Boolean 条件として評価するが、同じ query 内の同一 evidence identity は AND branch を合成する際に一度だけ加点する。暫定 identity は `(match mode, exact term value)` とする。phrase と ordinary は別 identity。大文字小文字を含む value は完全一致で比較し、case-folding による deduplication は行わない。
 
 例:
 
@@ -785,7 +785,7 @@ Model B と同じ branch gating を行うが、OR は成立 child score の合�
 1. **OR aggregation:** max を採るか、cap 付き sum を採るか。第一比較は max。
 2. **AND aggregation:** 全必須 child の score sum を基準とする。最弱 child（min）や幾何平均は、AND 条件の弱い項目を十分に評価できない可能性があるため、比較対象にする場合も根拠を要する。
 3. **phrase term score:** phrase node は候補成立時に phrase evidence を持つ。OCR substring の一致を追加 evidence として加算するかは別問題であり、phrase AST が OCR score を受け取る現行挙動を無条件に踏襲しない。phrase の意味は「順序・隣接 token が必須」であり、OCR substring はその成立条件ではない。
-4. **term identity / deduplication:** 同じ value が異なる branch に現れる場合、branch ごとに score を評価するか、query 全体で deduplicate するか。AND / OR の構造を保ったまま重複をどう扱うかを明文化する。
+4. **term identity / deduplication:** 暫定的に identity を `(match mode, exact term value)` とし、AND で成立 child の evidence map を結合するとき同一 identity を一度だけ加点する。OR は成立 child ごとに deduplicate 済み score を計算して最大 child を選ぶ。NOT は evidence を返さない。異なる OR alternative の evidence を合算しない。これは test-only 比較モデルの定義であり、production 仕様の承認ではない。
 5. **reviewed tie-break:** 現行の reviewed IS NOT 0 DESC, id ASC を維持するか。現時点では relevance score の後段 tie-break として維持する baseline とする。
 
 ### 5.4 比較実験の順序
@@ -814,7 +814,9 @@ production ranking は変更せず、test-only / evaluation-only の score model
 - [ ] Model B の AST-aware score evaluator を production code から独立した test support として設計する。
 - [ ] R05 / R07 / R12 fixture に対し Model A / Model B の score components と順位を比較する。
 - [ ] R06 / R08 control cases で AND / phrase semantics を検証する。
-- [ ] phrase scoring と duplicate-term identity の仕様を確定する。
+- [x] test-only Model B に exact-value + match-mode identity の deduplication を追加し、重複 AST の比較ケースを追加する。
+- [x] phrase-only score alternative（phrase match = 200 のみ）を追加し、OCR / all-token bonus を除いた順位差を比較する。
+- [ ] duplicate identity と phrase scoring の意味論を実データの匿名集計評価も含めてレビューし、production 仕様を確定する。
 - [ ] 比較結果を記録し、Model B 採用可否を判断する。
 
 
@@ -869,3 +871,45 @@ production ranking は変更せず、test-only / evaluation-only の score model
   1. **Duplicate-term handling:** the evaluator recursively sums every satisfied AND child and takes the maximum satisfied OR child, but it does not implement the deduplication statement in section 5.2. For example, `A AND A` currently doubles A's evidence in Model B, whereas the section says the same term evidence should not be counted twice within a branch. The identity key and deduplication scope must be defined and tested; do not silently assume Model B already satisfies the documented rule.
   2. **Phrase evidence:** `termEvidence` currently computes the same evidence components for phrase and ordinary terms. A phrase node is eligible only when the ordered adjacent token sequence matches, but its score can additionally include OCR substring (+400) and all-token (+100) evidence. This is a candidate model choice, not a settled phrase policy. A phrase-specific score should be compared separately before production implementation.
 - No production source, weights, or public API were changed. The next work is to define and test duplicate-term identity/deduplication and phrase evidence independently, then revisit whether Model B remains the preferred specification.
+
+
+### 5.7 Duplicate-term and phrase-score comparison (test-only; CI pending)
+
+#### Duplicate evidence identity
+
+The evaluation helper now treats an evidence identity as the pair of match mode and exact term value:
+
+- ordinary term `A` and another ordinary term `A` share one identity;
+- phrase term `A` and ordinary term `A` have different identities;
+- `A` and `a` remain distinct identities, matching the existing exact-string deduplication behavior in the flattened baseline. Search matching may be case-insensitive, but this evaluation does not silently introduce case-folded deduplication.
+
+Boolean truth is still evaluated at every AST node. Evidence is handled separately:
+
+- a matching term contributes one evidence-map entry;
+- NOT inverts the child's match result and contributes an empty evidence map;
+- AND requires every child to match, then merges child evidence maps, retaining the first occurrence of each identity;
+- OR selects the satisfied child with the highest deduplicated score. Ties retain the first AST child, which is score-neutral when the scores are equal; the existing final result tie-break remains ID order.
+
+This makes `A AND A` score exactly like `A`, and makes both `A AND (A OR B)` and `(A OR B) AND A` avoid counting A twice when the selected OR child is A. If B has stronger evidence, its distinct identity can still contribute in the selected OR child. This is an evaluation policy, not yet a production contract.
+
+#### Phrase scoring alternatives
+
+Two AST-aware models are now compared:
+
+- `ast-aware` retains the current composite evidence formula for a phrase node: OCR substring +400, adjacent ordered phrase +200, and all-token evidence +100 (or partial-token evidence where applicable). Phrase candidate eligibility still requires the adjacent ordered phrase.
+- `ast-aware-phrase-only` gives a matching phrase node exactly +200. OCR substring and all-token/partial-token bonuses do not contribute to phrase-node score. Ordinary term scoring is unchanged.
+
+A controlled fixture places two phrase candidates with identical adjacent token evidence, but only one also contains the OCR substring. The current composite model ranks the OCR-substring row first; phrase-only scoring makes them tie and falls through to ID order. Candidate membership is identical. This exposes the trade-off without deciding which policy is correct.
+
+The comparison does not imply that OCR text is irrelevant to phrase search. It asks whether OCR substring evidence should affect ranking after the strict phrase candidate predicate has already established ordered token adjacency. A future decision may retain the composite score, use phrase-only evidence, or define another phrase-specific calibration, but it must be supported by retrieval-quality evidence.
+
+#### New test coverage
+
+Added `test/ranking-model-evaluator.test.ts` with four unit tests:
+
+1. `A AND A` contributes the same score and one evidence item as `A`.
+2. `A AND (A OR B)` and `(A OR B) AND A` deduplicate A across nested Boolean nodes.
+3. Phrase-only scoring removes OCR/all-token bonuses, changes the controlled ranking as expected, and preserves the candidate set.
+4. Phrase-only model selection does not change ordinary-term evidence.
+
+The tests exercise only evaluation helpers. Production source, ranking weights, candidate SQL, and public API remain unchanged. CI and user-local execution are pending for this new test head.
