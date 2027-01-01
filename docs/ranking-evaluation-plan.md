@@ -816,6 +816,9 @@ production ranking は変更せず、test-only / evaluation-only の score model
 - [ ] R06 / R08 control cases で AND / phrase semantics を検証する。
 - [x] test-only Model B に exact-value + match-mode identity の deduplication を追加し、重複 AST の比較ケースを追加する。
 - [x] phrase-only score alternative（phrase match = 200 のみ）を追加し、OCR / all-token bonus を除いた順位差を比較する。
+- [ ] ローカル専用 query case / qrels 入力形式を確定する（検索語・文書 ID は Git に含めない）。
+- [ ] read-only source DB / Japanese index を使う evaluation runner の tokenization・snapshot 整合性・候補集合取得方式を設計し、合成 fixture で検証する。
+- [ ] query class ごとに少数の代表 query を選び、利用者が relevance judgment を付ける。
 - [ ] duplicate identity と phrase scoring の意味論を実データの匿名集計評価も含めてレビューし、production 仕様を確定する。
 - [ ] 比較結果を記録し、Model B 採用可否を判断する。
 
@@ -985,3 +988,13 @@ synthetic fixture は AST の意味論・候補集合不変性・スコア計算
 5. 実データの token sequence を再生成する方式とコスト。Japanese index の japanese_documents.ocr_text と source DB の snapshot 整合性を確認したうえで、pinned native extension による再 tokenization または既存 index の token 列取得方式を決める。contentless FTS5 の row content が通常の SELECT で復元できるとは仮定しない。
 
 このプロトコルは評価手順の設計案であり、ランキング仕様・重み・production implementation の変更を承認するものではない。
+
+### 2027-01-01 — CI #212 and local-corpus evaluation protocol
+
+- GitHub Actions run #212 (`53102819748`) passed on Node.js 24.x and 26.x for documentation head `99eae04d6e58640e0ef40d4041512a8247de03e2`. Both jobs completed native extension verification, R12 discovery, Typecheck, regression/integration tests, package build, and package install/smoke test.
+- Added section 5.8 to define a local-only corpus evaluation protocol. It separates synthetic semantic tests from human relevance judgments on real OCR records.
+- The proposed protocol uses query cases with explicit AST/filter, a declared judgment scope, and 0/1/2 relevance grades. Unjudged records must remain unjudged, not be treated as irrelevant.
+- Candidate-set invariance is a hard precondition. Candidate count, top-K overlap, rank correlation / pairwise inversions, and judged Precision@K / nDCG@K are reported separately.
+- The runner's safety boundary is explicit: read-only DB/index access; snapshot consistency checks; no OCR text, paths, filenames, query strings, IDs, snippets, token sequences, or per-document judgments in logs/reports; no telemetry or automatic upload.
+- No runner or production code was added in this step. The index uses a contentless FTS5 table, so its token sequence cannot be assumed to be recoverable by ordinary content reads. The implementation must choose and validate a local tokenization strategy before real-corpus scoring.
+- Next implementation work is to finalize the local input format and design a read-only evaluation runner, first validated against synthetic fixtures. No production ranking change is authorized by this protocol.
