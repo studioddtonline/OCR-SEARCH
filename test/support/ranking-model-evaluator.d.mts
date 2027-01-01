@@ -27,7 +27,7 @@ export function evaluateRankingModel(
 ): Omit<RankingEvaluationResult, "id">;
 
 export function rankEvaluationRows(
-  model: "flattened" | "ast-aware",
+  model: "flattened" | "ast-aware" | "ast-aware-phrase-only",
   ast: RankingEvaluationNode,
   rows: readonly RankingEvaluationRow[],
   termTokens: ReadonlyMap<string, readonly string[]>,
