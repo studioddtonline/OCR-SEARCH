@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { evaluateRankingModel, rankEvaluationRows } from "./support/ranking-model-evaluator.mjs";
+import type { RankingEvaluationNode } from "./support/ranking-model-evaluator.mjs";
 
 const termTokens = new Map<string, string[]>([
   ["alpha", ["a"]],
@@ -33,7 +34,7 @@ test("AST-aware scoring counts repeated identical term evidence once in AND", ()
 });
 
 test("AST-aware scoring deduplicates the same term across nested AND and OR branches", () => {
-  const asts = [
+  const asts: RankingEvaluationNode[] = [
     {
       type: "and" as const,
       nodes: [
