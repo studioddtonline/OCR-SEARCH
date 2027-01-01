@@ -106,7 +106,7 @@ function evaluateAst(node, row, termTokens, phraseOnly = false) {
         .map(child => evaluateAst(child, row, termTokens, phraseOnly))
         .filter(child => child.matched);
       if (!satisfied.length) return { matched: false, evidenceMap: new Map() };
-      let best = satisfied[0]!;
+      let best = satisfied[0];
       for (const candidate of satisfied.slice(1)) {
         if (scoreEvidenceMap(candidate.evidenceMap) > scoreEvidenceMap(best.evidenceMap)) best = candidate;
       }
